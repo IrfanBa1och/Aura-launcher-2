@@ -523,8 +523,8 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
                 if (dist < 40.0 && SystemClock.uptimeMillis() - downMs < 500) {
                     handleTap(dx, dy)
                 } else if (abs(dxp) > abs(dyp)) {
-                    if (dxp < -50) targetPage = (page.toInt() - 1).coerceAtLeast(-nPages())
-                    else if (dxp > 50) targetPage = (page.toInt() + 1).coerceAtMost(1)
+                    if (dxp < -50) targetPage = (page.toInt() - 1).coerceAtLeast(-nPages()).toFloat()
+                    else if (dxp > 50) targetPage = (page.toInt() + 1).coerceAtMost(1).toFloat()
                 } else {
                     if (dyp < -50) drawerTarget = 1f
                     else if (dyp > 50 && drawerTarget > 0.5f) drawerTarget = 0f
