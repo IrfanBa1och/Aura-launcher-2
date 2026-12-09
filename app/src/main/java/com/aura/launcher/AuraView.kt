@@ -26,6 +26,7 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
     private var drawerTarget = 0f
     private var drawerScroll = 0f
     private var appsScroll = 0f
+    private var scrollMoved = 0f
 
     private var allApps: List<AppRepo.App> = emptyList()
 
@@ -55,21 +56,22 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
     private val rect = RectF()
     private val iconCache = HashMap<String, Bitmap>()
 
-    // ---- Layout constants (design units, W = 240) ----
-    private val ICON = 30f        // icon draws at 30
-    private val PLATE = 34f       // glass plate behind icon is 34 (2u border each side)
-    private val HOME_ROW_H = 52f
-    private val HOME_ROW_0 = 320f
-    private val HOME_ROW_1 = 372f
-    private val DOCK_Y = 436f
-    private val DOCK_BOX_TOP = 412f
-    private val DOCK_BOX_BOT = 460f
+    // ---- Layout (design units, W = 240) ----
+    private val ICON = 26f
+    private val HOME_ROW_H = 48f
+    // bottom-anchored (set in onSizeChanged)
+    private var homeRow0 = 340f
+    private var homeRow1 = 388f
+    private var dockY = 442f
+    private var dockBoxTop = 418f
+    private var dockBoxBot = 466f
+    // drawer / apps page
     private val DR_GRID_TOP = 68f
-    private val DR_ROW_H = 52f
+    private val DR_ROW_H = 46f
     private val DR_BOT_PAD = 20f
     private val DR_COLS = 4
     private val AP_GRID_TOP = 148f
-    private val AP_ROW_H = 52f
+    private val AP_ROW_H = 46f
     private val AP_BOT_PAD = 20f
     private val AP_COLS = 4
 
@@ -91,6 +93,12 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         S = w / 240f
         W = 240f
         H = h / S
+        // Bottom-anchor the home grid + dock (approx 42 units from bottom edge)
+        dockY = H - 42f
+        dockBoxTop = H - 66f
+        dockBoxBot = H - 14f
+        homeRow1 = H - 98f
+        homeRow0 = homeRow1 - HOME_ROW_H
         iconCache.clear()
     }
 
@@ -386,20 +394,9 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         } catch (_: Throwable) { null }
     }
 
+    /** Draw icon directly on the background — no plate, no mask. Icons show their original shape. */
     private fun drawIcon(c: Canvas, cx: Float, cy: Float, app: AppRepo.App,
-                         iconSz: Float = ICON, plateSz: Float = PLATE,
-                         showLabel: Boolean = true, labelSize: Float = 9f) {
-        // Glass plate behind the icon (visible container)
-        rect.set(cx - plateSz / 2, cy - plateSz / 2, cx + plateSz / 2, cy + plateSz / 2)
-        p.color = Color.argb(90, 255, 255, 255)
-        c.drawRoundRect(rect, plateSz * .28f, plateSz * .28f, p)
-        // subtle border
-        p.style = Paint.Style.STROKE; p.strokeWidth = 0.7f
-        p.color = Color.argb(110, 255, 255, 255)
-        c.drawRoundRect(rect, plateSz * .28f, plateSz * .28f, p)
-        p.style = Paint.Style.FILL
-
-        // The icon, drawn smaller than the plate so the plate border is visible
+                         iconSz: Float = ICON, showLabel: Boolean = true, labelSize: Float = 9f) {
         rect.set(cx - iconSz / 2, cy - iconSz / 2, cx + iconSz / 2, cy + iconSz / 2)
         val bmp = getIconBitmap(app, (iconSz * S).toInt())
         if (bmp != null) {
@@ -412,9 +409,9 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         }
         if (showLabel) {
             tp.color = Color.WHITE; tp.textSize = labelSize; tp.textAlign = Paint.Align.CENTER
-            tp.setShadowLayer(2.5f, 0f, 1f, Color.argb(150, 0, 0, 0))
+            tp.setShadowLayer(3f, 0f, 1f, Color.argb(200, 0, 0, 0))
             val label = if (app.name.length > 11) app.name.take(10) + "…" else app.name
-            c.drawText(label, cx, cy + plateSz / 2 + labelSize + 2f, tp)
+            c.drawText(label, cx, cy + iconSz / 2 + labelSize + 1f, tp)
             tp.clearShadowLayer()
         }
     }
@@ -427,7 +424,6 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         c.saveAlpha(a * (1f - drawerP))
         c.translate(-page * W, 0f)
 
-        // Search pill
         rect.set(14f, 38f, W - 14f, 72f)
         p.color = Color.argb(50, 255, 255, 255); c.drawRoundRect(rect, 17f, 17f, p)
         p.style = Paint.Style.STROKE; p.strokeWidth = 1f
@@ -436,7 +432,6 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         tp.color = Color.argb(220, 255, 255, 255); tp.textSize = 11f; tp.textAlign = Paint.Align.LEFT
         c.drawText("Search apps or the web", 50f, 60f, tp)
 
-        // Date
         val cal = Calendar.getInstance()
         val days = arrayOf("Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday")
         val months = arrayOf("January","February","March","April","May","June","July","August","September","October","November","December")
@@ -444,12 +439,11 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         tp.color = Color.WHITE; tp.textSize = 11f
         c.drawText(dateStr, 16f, 96f, tp)
 
-        // Compact 2×4 grid, bottom-anchored
         val n = min(8, allApps.size)
         for (i in 0 until n) {
             val col = i % 4; val row = i / 4
             val cx = (W / 4) * col + W / 8
-            val cy = if (row == 0) HOME_ROW_0 else HOME_ROW_1
+            val cy = if (row == 0) homeRow0 else homeRow1
             drawIcon(c, cx, cy, allApps[i])
         }
 
@@ -476,7 +470,7 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
             p.color = Color.argb(35, 255, 255, 255); c.drawRoundRect(rect, 22f, 22f, p)
             p.style = Paint.Style.STROKE; p.strokeWidth = 1f; p.color = Color.argb(55, 255, 255, 255)
             c.drawRoundRect(rect, 22f, 22f, p); p.style = Paint.Style.FILL
-            drawIcon(c, 40f, y + 22f, allApps[i], iconSz = 26f, plateSz = 30f, showLabel = false)
+            drawIcon(c, 40f, y + 22f, allApps[i], iconSz = 26f, showLabel = false)
             tp.color = Color.WHITE; tp.textSize = 13f; tp.textAlign = Paint.Align.LEFT
             c.drawText(allApps[i].name, 64f, y + 27f, tp)
         }
@@ -500,7 +494,7 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         c.drawText("${allApps.size} apps installed", 24f, 120f, tp)
 
         val maxScroll = apMaxScroll()
-        val scroll = appsScroll.coerceIn(-maxScroll, 0f)
+        val scroll = appsScroll.coerceIn(0f, maxScroll)
 
         val rows = (allApps.size + AP_COLS - 1) / AP_COLS
         for (i in 0 until rows) {
@@ -524,12 +518,12 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         val a = 1f - min(1f, abs(page)) * 0.3f
         c.save()
         c.saveAlpha(a * (1f - drawerP))
-        rect.set(16f, DOCK_BOX_TOP, W - 16f, DOCK_BOX_BOT)
+        rect.set(16f, dockBoxTop, W - 16f, dockBoxBot)
         p.color = Color.argb(45, 255, 255, 255); c.drawRoundRect(rect, 24f, 24f, p)
         val dock = allApps.take(4)
         for (i in dock.indices) {
             val cx = 16f + (W - 32f) / 8f + i * (W - 32f) / 4f
-            drawIcon(c, cx, DOCK_Y, dock[i], iconSz = 28f, plateSz = 32f, showLabel = false)
+            drawIcon(c, cx, dockY, dock[i], iconSz = 26f, showLabel = false)
         }
         c.restore()
         c.restore()
@@ -555,7 +549,7 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         val visibleH = trackH
         val contentH = visibleH + maxScroll
         val thumbH = max(28f, trackH * visibleH / contentH)
-        val t01 = if (maxScroll > 0f) (-scroll / maxScroll).coerceIn(0f, 1f) else 0f
+        val t01 = if (maxScroll > 0f) (scroll / maxScroll).coerceIn(0f, 1f) else 0f
         val thumbTop = top + (trackH - thumbH) * t01
         rect.set(trackX - 1.5f, thumbTop, trackX + 1.5f, thumbTop + thumbH)
         p.color = Color.argb(130, 200, 220, 240)
@@ -567,7 +561,7 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         val y0 = (1f - drawerP) * H
         c.save(); c.translate(0f, y0)
 
-        // Solid dark background
+        // Fully opaque background
         p.color = Color.rgb(8, 12, 24)
         path.reset()
         path.addRoundRect(0f, 0f, W, H + 4f,
@@ -585,7 +579,7 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         c.drawText("${allApps.size} apps · scroll to browse", 34f, 42f, tp)
 
         val maxScroll = drMaxScroll()
-        val scroll = drawerScroll.coerceIn(-maxScroll, 0f)
+        val scroll = drawerScroll.coerceIn(0f, maxScroll)
 
         val rows = (allApps.size + DR_COLS - 1) / DR_COLS
         for (i in 0 until rows) {
@@ -631,6 +625,7 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
             MotionEvent.ACTION_DOWN -> {
                 downX = e.x; downY = e.y; downMs = SystemClock.uptimeMillis()
                 swipeHandled = false
+                scrollMoved = 0f
                 auraX = dx; auraY = dy; auraDown = true
                 spawnSparks(dx, dy)
                 lastY = e.y
@@ -642,13 +637,18 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
                 val moved = hypot((dx - prevX).toDouble(), (dy - prevY).toDouble())
                 if (moved > 1.5) spawnSparks(dx, dy)
 
+                val delta = (e.y - lastY) / S
+                // CORRECT: subtract delta so swipe-up scrolls content up
                 if (drawerP > 0.5f) {
-                    drawerScroll = (drawerScroll + (e.y - lastY) / S)
-                        .coerceIn(-drMaxScroll(), 0f)
+                    val old = drawerScroll
+                    drawerScroll = (drawerScroll - delta).coerceIn(0f, drMaxScroll())
+                    scrollMoved += abs(drawerScroll - old)
                 } else if (page > 0.9f) {
-                    appsScroll = (appsScroll + (e.y - lastY) / S)
-                        .coerceIn(-apMaxScroll(), 0f)
+                    val old = appsScroll
+                    appsScroll = (appsScroll - delta).coerceIn(0f, apMaxScroll())
+                    scrollMoved += abs(appsScroll - old)
                 }
+
                 if (!swipeHandled && hypot((e.x - downX).toDouble(), (e.y - downY).toDouble()) > 40.0) {
                     swipeHandled = true
                 }
@@ -671,11 +671,17 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
                     else if (dxp > 50) targetPage = (cur - 1).coerceAtLeast(-1).toFloat()
                 } else {
                     if (page > 0.5f) {
-                        // apps page — vertical gesture handled by scroll
+                        // apps page — vertical gesture already handled by scroll
                     } else if (drawerTarget > 0.5f) {
-                        if (dyp > 50) drawerTarget = 0f
+                        // Close only if at top of list AND user didn't scroll this gesture
+                        if (dyp > 50 && drawerScroll < 1f && scrollMoved < 30f) {
+                            drawerTarget = 0f
+                        }
                     } else {
-                        if (dyp < -50) drawerTarget = 1f
+                        if (dyp < -50) {
+                            drawerTarget = 1f
+                            drawerScroll = 0f
+                        }
                     }
                 }
                 return true
@@ -695,7 +701,7 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
 
     private fun handleTap(x: Float, y: Float) {
         if (drawerP > 0.5f) {
-            val scroll = drawerScroll.coerceIn(-drMaxScroll(), 0f)
+            val scroll = drawerScroll.coerceIn(0f, drMaxScroll())
             val rows = (allApps.size + DR_COLS - 1) / DR_COLS
             for (i in 0 until rows) {
                 for (col in 0 until DR_COLS) {
@@ -703,7 +709,7 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
                     if (idx >= allApps.size) break
                     val cx = (W / DR_COLS) * col + W / (DR_COLS * 2)
                     val cy = DR_GRID_TOP + i * DR_ROW_H - scroll
-                    if (abs(x - cx) < 22f && abs(y - cy) < 24f) {
+                    if (abs(x - cx) < 20f && abs(y - cy) < 22f) {
                         onLaunch?.invoke(allApps[idx].pkg); return
                     }
                 }
@@ -711,7 +717,7 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
             return
         }
         if (page > 0.5f) {
-            val scroll = appsScroll.coerceIn(-apMaxScroll(), 0f)
+            val scroll = appsScroll.coerceIn(0f, apMaxScroll())
             val rows = (allApps.size + AP_COLS - 1) / AP_COLS
             for (i in 0 until rows) {
                 for (col in 0 until AP_COLS) {
@@ -719,7 +725,7 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
                     if (idx >= allApps.size) break
                     val cx = (W / AP_COLS) * col + W / (AP_COLS * 2)
                     val cy = AP_GRID_TOP + i * AP_ROW_H - scroll
-                    if (abs(x - cx) < 22f && abs(y - cy) < 24f) {
+                    if (abs(x - cx) < 20f && abs(y - cy) < 22f) {
                         onLaunch?.invoke(allApps[idx].pkg); return
                     }
                 }
@@ -730,14 +736,14 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
             for (i in 0 until min(8, allApps.size)) {
                 val col = i % 4; val row = i / 4
                 val cx = (W / 4) * col + W / 8
-                val cy = if (row == 0) HOME_ROW_0 else HOME_ROW_1
-                if (abs(x - cx) < 22f && abs(y - cy) < 24f) {
+                val cy = if (row == 0) homeRow0 else homeRow1
+                if (abs(x - cx) < 20f && abs(y - cy) < 22f) {
                     onLaunch?.invoke(allApps[i].pkg); return
                 }
             }
             for (i in 0 until min(4, allApps.size)) {
                 val cx = 16f + (W - 32f) / 8f + i * (W - 32f) / 4f
-                if (abs(x - cx) < 22f && abs(y - DOCK_Y) < 22f) {
+                if (abs(x - cx) < 20f && abs(y - dockY) < 20f) {
                     onLaunch?.invoke(allApps[i].pkg); return
                 }
             }
