@@ -18,12 +18,9 @@ class MainActivity : Activity() {
         view.onLaunch = ::launch
         setContentView(view)
 
-        // Load apps off the main thread; do not block first frame.
         Thread {
             val apps = AppRepo(this).load()
-            runOnUiThread {
-                view.setApps(apps)
-            }
+            runOnUiThread { view.setApps(apps) }
         }.apply { priority = Thread.MIN_PRIORITY }.start()
     }
 
@@ -35,8 +32,13 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
-        // Returning home from an app — ensure drawer closed and home visible.
         view.collapseDrawer()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        view.handleBack()
+        // Intentionally not calling super — a launcher must never exit on Back.
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
