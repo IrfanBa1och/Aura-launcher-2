@@ -474,4 +474,229 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         // scrollable grid
         val rowH = 60f
         val startY = 148f + appsScroll
-        val cols
+        val cols = 4
+        for (i in allApps.indices) {
+            val col = i % cols; val row = i / cols
+            val cx = (W / cols) * col + W / (cols * 2)
+            val cy = startY + row * rowH
+            if (cy < 130f || cy > H - 60f) continue
+            drawIcon(c, cx, cy, allApps[i])
+        }
+
+        c.restore()
+        c.restore()
+    }
+
+    private fun drawDock(c: Canvas) {
+        if (page > 0.5f) return  // no dock on apps page
+        val a = 1f - min(1f, abs(page)) * 0.3f
+        c.save()
+        c.saveAlpha(a * (1f - drawerP))
+        rect.set(16f, 412f, W - 16f, 468f)
+        p.color = Color.argb(40, 255, 255, 255); c.drawRoundRect(rect, 28f, 28f, p)
+        val dock = allApps.take(4)
+        for (i in dock.indices) {
+            val cx = 16f + (W - 32f) / 8f + i * (W - 32f) / 4f
+            drawIcon(c, cx, 440f, dock[i], sizeOverride = 36f, noLabel = true)
+        }
+        c.restore()
+        c.restore()
+    }
+
+    // ---------------------------------------------------------------- drawer
+    private fun drawDrawer(c: Canvas) {
+        if (drawerP < 0.01f) return
+        val y0 = (1f - drawerP) * H
+        c.save(); c.translate(0f, y0)
+
+        p.color = Color.argb((0.94 * 255).toInt(), 8, 12, 24)
+        path.reset()
+        path.addRoundRect(0f, 0f, W, H + 4f,
+            floatArrayOf(22f, 22f, 22f, 22f, 0f, 0f, 0f, 0f), Path.Direction.CW)
+        c.drawPath(path, p)
+
+        rect.set(W / 2 - 16f, 8f, W / 2 + 16f, 11f)
+        p.color = Color.argb(80, 255, 255, 255); c.drawRoundRect(rect, 2f, 2f, p)
+        rect.set(14f, 22f, W - 14f, 54f)
+        p.color = Color.argb(35, 255, 255, 255); c.drawRoundRect(rect, 16f, 16f, p)
+        tp.color = Color.argb(200, 255, 255, 255); tp.textSize = 11f; tp.textAlign = Paint.Align.LEFT
+        c.drawText("${allApps.size} apps · scroll to browse", 34f, 42f, tp)
+
+        val rowH = 60f
+        val startY = 76f + drawerScroll
+        val cols = 4
+        for (i in allApps.indices) {
+            val col = i % cols; val row = i / cols
+            val cx = (W / cols) * col + W / (cols * 2)
+            val cy = startY + row * rowH
+            if (cy < 60f || cy > H + 30f) continue
+            drawIcon(c, cx, cy, allApps[i])
+        }
+
+        c.restore()
+    }
+
+    // ---------------------------------------------------------------- aura
+    private fun drawAura(c: Canvas) {
+        if (auraI > 0.01f) {
+            p.shader = RadialGradient(auraX, auraY, 70f,
+                Color.argb((100 * auraI).toInt(), 156, 200, 217),
+                Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            c.drawCircle(auraX, auraY, 70f, p)
+            p.shader = null
+            p.style = Paint.Style.STROKE; p.strokeWidth = 1.5f
+            p.color = Color.argb((160 * auraI).toInt(), 220, 240, 255)
+            c.drawCircle(auraX, auraY, 18f + (1f - auraI) * 30f, p)
+            p.style = Paint.Style.FILL
+        }
+        for (s in sparks) {
+            val a = 1f - s.age / s.max
+            p.color = Color.argb((a * 200).toInt(), 220, 240, 255)
+            c.drawCircle(s.x, s.y, 1.5f, p)
+        }
+    }
+
+    // ---------------------------------------------------------------- touch
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        val dx = e.x / S; val dy = e.y / S
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = e.x; downY = e.y; downMs = SystemClock.uptimeMillis()
+                swipeHandled = false
+                auraX = dx; auraY = dy; auraDown = true
+                spawnSparks(dx, dy)
+                lastY = e.y
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val prevX = auraX; val prevY = auraY
+                auraX = dx; auraY = dy
+                // Continuous spark trail while dragging
+                val moved = hypot((dx - prevX).toDouble(), (dy - prevY).toDouble())
+                if (moved > 1.5) spawnSparks(dx, dy)
+                // Scroll logic
+                if (drawerP > 0.5f) {
+                    drawerScroll = (drawerScroll + (e.y - lastY) / S).coerceIn(
+                        min(0f, H - 76f - (allApps.size / 4 + 1) * 60f), 0f)
+                } else if (page > 0.9f) {
+                    appsScroll = (appsScroll + (e.y - lastY) / S).coerceIn(
+                        min(0f, H - 148f - (allApps.size / 4 + 1) * 60f + 60f), 0f)
+                }
+                if (!swipeHandled && hypot((e.x - downX).toDouble(), (e.y - downY).toDouble()) > 40.0) {
+                    swipeHandled = true
+                }
+                lastY = e.y
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                auraDown = false
+                val dxp = e.x - downX; val dyp = e.y - downY
+                val dist = hypot(dxp.toDouble(), dyp.toDouble())
+                if (dist < 40.0 && SystemClock.uptimeMillis() - downMs < 500) {
+                    handleTap(dx, dy)
+                } else if (abs(dxp) > abs(dyp)) {
+                    val cur = when {
+                        page > 0.5f -> 1
+                        page < -0.5f -> -1
+                        else -> 0
+                    }
+                    // Swipe left (finger left) → next page (right side)
+                    // Swipe right (finger right) → previous page (left side)
+                    if (dxp < -50) targetPage = (cur + 1).coerceAtMost(1).toFloat()
+                    else if (dxp > 50) targetPage = (cur - 1).coerceAtLeast(-1).toFloat()
+                } else {
+                    if (page > 0.5f) {
+                        // on apps page: vertical swipe already scrolled
+                    } else {
+                        if (dyp < -50) drawerTarget = 1f
+                        else if (dyp > 50 && drawerTarget > 0.5f) drawerTarget = 0f
+                    }
+                }
+                return true
+            }
+        }
+        return super.onTouchEvent(e)
+    }
+
+    private fun spawnSparks(x: Float, y: Float) {
+        for (k in 0 until 2) {
+            val a = Math.random() * 6.28
+            sparks.add(Spark(x, y, cos(a).toFloat() * 20f, sin(a).toFloat() * 20f,
+                0f, 0.5f + Math.random().toFloat() * 0.5f))
+        }
+        if (sparks.size > 200) {
+            while (sparks.size > 200) sparks.removeAt(0)
+        }
+    }
+
+    private fun handleTap(x: Float, y: Float) {
+        if (drawerP > 0.5f) {
+            val startY = 76f + drawerScroll
+            for (i in allApps.indices) {
+                val col = i % 4; val row = i / 4
+                val cx = (W / 4) * col + W / 8
+                val cy = startY + row * 60f
+                if (abs(x - cx) < 22f && abs(y - cy) < 26f) { onLaunch?.invoke(allApps[i].pkg); return }
+            }
+            return
+        }
+        if (page > 0.5f) {
+            // apps page
+            val startY = 148f + appsScroll
+            for (i in allApps.indices) {
+                val col = i % 4; val row = i / 4
+                val cx = (W / 4) * col + W / 8
+                val cy = startY + row * 60f
+                if (abs(x - cx) < 22f && abs(y - cy) < 26f) { onLaunch?.invoke(allApps[i].pkg); return }
+            }
+            return
+        }
+        if (page > -0.5f && page < 0.5f) {
+            // home grid
+            for (i in 0 until min(8, allApps.size)) {
+                val col = i % 4; val row = i / 4
+                val cx = (W / 4) * col + W / 8
+                val cy = 288f + row * 60f
+                if (abs(x - cx) < 22f && abs(y - cy) < 26f) { onLaunch?.invoke(allApps[i].pkg); return }
+            }
+            // dock
+            for (i in 0 until min(4, allApps.size)) {
+                val cx = 16f + (W - 32f) / 8f + i * (W - 32f) / 4f
+                if (abs(x - cx) < 22f && abs(y - 440f) < 22f) { onLaunch?.invoke(allApps[i].pkg); return }
+            }
+        }
+        if (page < -0.5f && page > -1.5f) {
+            // quick page
+            for (i in 0 until min(5, allApps.size)) {
+                val yy = 142f + i * 52f
+                if (y > yy && y < yy + 44f) { onLaunch?.invoke(allApps[i].pkg); return }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- util
+    private fun nowHour(): Double {
+        val cal = Calendar.getInstance()
+        return cal.get(Calendar.HOUR_OF_DAY) + cal.get(Calendar.MINUTE) / 60.0
+    }
+    private fun timeDigits(): CharArray {
+        val h = nowHour()
+        val hh = h.toInt(); val mm = ((h - hh) * 60).toInt()
+        val hp = if (prefs.hour24) hh else ((hh % 12).let { if (it == 0) 12 else it })
+        return "%02d%02d".format(hp, mm).toCharArray()
+    }
+    private fun amPm(): String {
+        val h = nowHour().toInt()
+        return if (prefs.hour24) "" else if (h >= 12) "PM" else "AM"
+    }
+    private fun bez(u: Float): Pair<Float, Float> {
+        val v = 1 - u
+        val x = v * v * 12f + 2 * v * u * 120f + u * u * 228f
+        val y = v * v * 215f + 2 * v * u * 55f + u * u * 215f
+        return x to y
+    }
+    private fun Canvas.saveAlpha(a: Float) {
+        val am = (a.coerceIn(0f, 1f) * 255).toInt()
+        saveLayerAlpha(0f, 0f, W, H, am)
+    }
+}
