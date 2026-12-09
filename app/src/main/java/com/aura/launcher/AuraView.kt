@@ -12,36 +12,29 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
 
     var onLaunch: ((String) -> Unit)? = null
 
-    // Design space
     private var S = 1f
     private var W = 240f
     private var H = 480f
 
-    // Time & animation
     private val startMs = SystemClock.uptimeMillis()
     private var lastMs = 0f
     private var t = 0f
 
-    // State
     private var page = 0f
     private var targetPage = 0f
     private var drawerP = 0f
     private var drawerTarget = 0f
     private var drawerScroll = 0f
 
-    // Apps
     private var allApps: List<AppRepo.App> = emptyList()
 
-    // Clock
     private val digitPrev = arrayOf('0','0','0','0')
     private val digitCur  = arrayOf('0','0','0','0')
     private val digitAt   = floatArrayOf(-9f,-9f,-9f,-9f)
 
-    // Stars, clouds
-    private val stars = Array(50) { floatArrayOf((Math.random()*W).toFloat(), (Math.random()*H*0.55f).toFloat(), 0.4f+(Math.random()).toFloat()*1.1f, (Math.random()*6.28f).toFloat()) }
+    private val stars = Array(50) { floatArrayOf((Math.random()*240).toFloat(), (Math.random()*260).toFloat(), 0.4f+(Math.random()).toFloat()*1.1f, (Math.random()*6.28f).toFloat()) }
     private val clouds = Array(4) { i -> floatArrayOf(30f+i*55f, 150f+(i%3)*30f, 0.7f+(i%3)*0.2f, 6f+i*2f) }
 
-    // Touch aura
     private var auraX = -999f
     private var auraY = -999f
     private var auraI = 0f
@@ -49,11 +42,10 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
     private class Spark(var x: Float, var y: Float, var vx: Float, var vy: Float, var age: Float, var max: Float)
     private val sparks = ArrayList<Spark>()
 
-    // Gesture
     private var downX = 0f; private var downY = 0f; private var downMs = 0L
     private var swipeHandled = false
+    private var lastY = 0f
 
-    // Paints
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.create("sans-serif", Typeface.NORMAL)
@@ -63,7 +55,6 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
 
     init {
         p.isFilterBitmap = true
-        setLayerType(LAYER_TYPE_HARDWARE, null)
     }
 
     fun setApps(list: List<AppRepo.App>) { allApps = list }
@@ -77,6 +68,28 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
 
     // ---------------------------------------------------------------- frame
     override fun onDraw(canvas: Canvas) {
+        try {
+            renderFrame(canvas)
+        } catch (e: Throwable) {
+            android.util.Log.e("AURA", "onDraw crashed", e)
+            canvas.drawColor(0xFF000000.toInt())
+            val ep = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = 8f * S
+            }
+            canvas.drawText("Aura draw error:", 8f * S, 24f * S, ep)
+            ep.color = Color.rgb(255, 150, 150)
+            canvas.drawText("${e::class.java.simpleName}: ${e.message ?: ""}", 8f * S, 38f * S, ep)
+            ep.color = Color.WHITE
+            e.stackTrace.take(14).forEachIndexed { i, el ->
+                canvas.drawText("${el.className.substringAfterLast('.')}:${el.lineNumber}",
+                    8f * S, (54 + i * 10) * S, ep)
+            }
+            postInvalidateDelayed(1500)
+        }
+    }
+
+    private fun renderFrame(canvas: Canvas) {
         val now = (SystemClock.uptimeMillis() - startMs) / 1000f
         val dt = if (lastMs == 0f) 0f else (now - lastMs).coerceAtMost(0.1f)
         lastMs = now; t = now
@@ -97,7 +110,6 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
     private fun step(dt: Float) {
         page += (targetPage - page) * min(1f, dt * 12f)
         drawerP += (drawerTarget - drawerP) * min(1f, dt * 14f)
-        // clock
         val f = timeDigits()
         val want = charArrayOf(f[0], f[1], f[2], f[3])
         for (i in 0..3) {
@@ -107,10 +119,8 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
                 digitAt[i] = t
             }
         }
-        // aura decay
         if (!auraDown) auraI = max(0f, auraI - dt * 3f)
         else auraI = min(1f, auraI + dt * 5f)
-        // sparks
         val it = sparks.iterator()
         while (it.hasNext()) {
             val s = it.next()
@@ -126,14 +136,12 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         val night = if (hour < 4.5 || hour > 20.5) 1f else if (hour in 6.5..18.5) 0f
             else if (hour <= 6.5) (6.5f - hour.toFloat()) / 2f else (hour.toFloat() - 18.5f) / 2f
 
-        // Sky gradient
         p.shader = LinearGradient(0f, 0f, 0f, H,
             intArrayOf(sky.top, sky.mid, sky.hor, sky.hor),
             floatArrayOf(0f, .42f, .68f, 1f), Shader.TileMode.CLAMP)
         c.drawRect(0f, 0f, W, H, p)
         p.shader = null
 
-        // Stars
         if (night > 0.02f) {
             for (s in stars) {
                 val a = night * (0.4f + 0.6f * (0.5f + 0.5f * sin(t * 1.7f + s[3])))
@@ -142,10 +150,10 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
             }
         }
 
-        // Sun / moon arc
         val sunU = ((hour - 6) / 12.0).coerceIn(0.0, 1.0).toFloat()
         val (sx, sy) = bez(sunU)
-        val sunA = if (hour < 5.4 || hour > 18.6) 0f else min(1f, min((hour - 5.4).toFloat() / .6f, (18.6f - hour.toFloat()) / .6f))
+        val sunA = if (hour < 5.4 || hour > 18.6) 0f
+            else min(1f, min((hour - 5.4).toFloat() / .6f, (18.6f - hour.toFloat()) / .6f))
         if (sunA > 0.02f) {
             drawGlow(c, sx, sy, 78f, Color.argb((130 * sunA).toInt(), 255, 214, 130))
             p.color = Color.argb((255 * sunA).toInt(), 255, 220, 130)
@@ -162,7 +170,6 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
             c.drawCircle(mx, my, 16f, p)
         }
 
-        // Clouds
         p.color = Color.argb((sky.cloudA * 255).toInt(),
             (sky.cloud shr 16 and 0xFF), (sky.cloud shr 8 and 0xFF), (sky.cloud and 0xFF))
         for (cl in clouds) {
@@ -172,12 +179,10 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
             c.drawOval(cx + 6 * cl[2], cl[1] - 6 * cl[2], cx + 58 * cl[2], cl[1] + 8 * cl[2], p)
         }
 
-        // Ridges
         ridge(c, sky.r0, 0.45f * H, 10f, 0.5f, 0.30f, 30f, sky, night)
         ridge(c, sky.r1, 0.55f * H, 12f, 2.0f, 0.40f, 60f, sky, night)
         ridge(c, sky.r2, 0.68f * H, 14f, 4.0f, 0.50f, 100f, sky, night)
 
-        // Night extra (style)
         when (prefs.style) {
             0 -> drawAurora(c, night)
             1 -> drawMist(c)
@@ -218,7 +223,9 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
             val hh = ((hue % 360 + 360) % 360)
             val col = Color.HSVToColor(floatArrayOf(hh, 0.7f, 0.65f))
             p.shader = LinearGradient(0f, y0 - 20f, 0f, y0 + 90f,
-                intArrayOf(Color.TRANSPARENT, Color.argb((.5f * m * 255).toInt(), Color.red(col), Color.green(col), Color.blue(col)), Color.TRANSPARENT),
+                intArrayOf(Color.TRANSPARENT,
+                    Color.argb((.5f * m * 255).toInt(), Color.red(col), Color.green(col), Color.blue(col)),
+                    Color.TRANSPARENT),
                 null, Shader.TileMode.CLAMP)
             path.reset()
             path.moveTo(0f, y0)
@@ -271,7 +278,6 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
     private val CY = 205f
 
     private fun drawClock(c: Canvas) {
-        // positions
         var x = CX - 98.5f
         val cxs = FloatArray(4)
         for (i in 0 until 4) { x += GP[i]; cxs[i] = x + WSD[i] / 2f; x += WSD[i] }
@@ -283,38 +289,41 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
             drawStone(c, i, cx, cy, w, h)
         }
 
-        // AM/PM pill
         val ap = amPm()
-        rect.set(CX - 16f, CY + 43f, CX + 16f, CY + 61f)
-        p.color = Color.argb(60, 255, 255, 255); c.drawRoundRect(rect, 9f, 9f, p)
-        p.style = Paint.Style.STROKE; p.strokeWidth = 1f
-        p.color = Color.argb(110, 255, 255, 255); c.drawRoundRect(rect, 9f, 9f, p)
-        p.style = Paint.Style.FILL
-        tp.color = Color.WHITE; tp.textSize = 9.5f; tp.textAlign = Paint.Align.CENTER
-        tp.isFakeBoldText = true
-        c.drawText(ap, CX, CY + 55.5f, tp)
-        tp.isFakeBoldText = false
+        if (ap.isNotEmpty()) {
+            rect.set(CX - 16f, CY + 43f, CX + 16f, CY + 61f)
+            p.color = Color.argb(60, 255, 255, 255); c.drawRoundRect(rect, 9f, 9f, p)
+            p.style = Paint.Style.STROKE; p.strokeWidth = 1f
+            p.color = Color.argb(110, 255, 255, 255); c.drawRoundRect(rect, 9f, 9f, p)
+            p.style = Paint.Style.FILL
+            tp.color = Color.WHITE; tp.textSize = 9.5f; tp.textAlign = Paint.Align.CENTER
+            tp.isFakeBoldText = true
+            c.drawText(ap, CX, CY + 55.5f, tp)
+            tp.isFakeBoldText = false
+        }
     }
 
     private fun drawStone(c: Canvas, i: Int, cx: Float, cy: Float, w: Float, h: Float) {
         val k = min(w, h) / 40f
-        val radii = floatArrayOf(SH[i][0]*k, SH[i][1]*k, SH[i][2]*k, SH[i][3]*k)
-        rect.set(cx - w/2, cy - h/2, cx + w/2, cy + h/2)
+        // 8 values: [TL.x, TL.y, TR.x, TR.y, BR.x, BR.y, BL.x, BL.y]
+        val radii = floatArrayOf(
+            SH[i][0] * k, SH[i][0] * k,
+            SH[i][1] * k, SH[i][1] * k,
+            SH[i][2] * k, SH[i][2] * k,
+            SH[i][3] * k, SH[i][3] * k)
+        rect.set(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
         path.reset()
         path.addRoundRect(rect, radii, Path.Direction.CW)
 
-        // glass
         p.shader = LinearGradient(rect.left, rect.top, rect.right, rect.bottom,
             Color.argb(75, 255, 255, 255),
             Color.argb(160, 150, 175, 200), Shader.TileMode.CLAMP)
         c.drawPath(path, p)
         p.shader = null
-        // border
         p.style = Paint.Style.STROKE; p.strokeWidth = 1f
         p.color = Color.argb(150, 255, 255, 255); c.drawPath(path, p)
         p.style = Paint.Style.FILL
 
-        // digit
         val digit = digitCur[i]
         val oldDigit = digitPrev[i]
         val roll = ((t - digitAt[i]) / 0.5f).coerceIn(0f, 1f)
@@ -339,13 +348,12 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
 
     // ---------------------------------------------------------------- home
     private fun drawHome(c: Canvas) {
-        // fade in when page == 0
         val a = 1f - min(1f, abs(page))
         if (a <= 0.01f) return
-        c.save(); c.translate(-page * W, 0f)
+        c.save()
         c.saveAlpha(a * (1f - drawerP))
+        c.translate(-page * W, 0f)
 
-        // Search pill
         rect.set(14f, 38f, W - 14f, 72f)
         p.color = Color.argb(50, 255, 255, 255); c.drawRoundRect(rect, 17f, 17f, p)
         p.style = Paint.Style.STROKE; p.strokeWidth = 1f
@@ -354,15 +362,13 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         tp.color = Color.argb(220, 255, 255, 255); tp.textSize = 11f; tp.textAlign = Paint.Align.LEFT
         c.drawText("Search apps or the web", 50f, 60f, tp)
 
-        // Date
         val cal = Calendar.getInstance()
         val days = arrayOf("Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday")
         val months = arrayOf("January","February","March","April","May","June","July","August","September","October","November","December")
-        val dateStr = "${days[cal.get(Calendar.DAY_OF_WEEK)-1]}, ${cal.get(Calendar.DAY_OF_MONTH)} ${months[cal.get(Calendar.MONTH)]}"
+        val dateStr = "${days[cal.get(Calendar.DAY_OF_WEEK) - 1]}, ${cal.get(Calendar.DAY_OF_MONTH)} ${months[cal.get(Calendar.MONTH)]}"
         tp.color = Color.WHITE; tp.textSize = 11f
         c.drawText(dateStr, 16f, 96f, tp)
 
-        // App grid (first 8 apps)
         val n = min(8, allApps.size)
         for (i in 0 until n) {
             val col = i % 4; val row = i / 4
@@ -379,14 +385,15 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         if (page >= 0f) return
         val a = 1f - min(1f, abs(page + 1f))
         if (a <= 0.01f) return
-        c.save(); c.translate(-(page + 1f) * W, 0f)
+        c.save()
         c.saveAlpha(a)
+        c.translate(-(page + 1f) * W, 0f)
+
         tp.color = Color.WHITE; tp.textSize = 17f; tp.textAlign = Paint.Align.LEFT; tp.isFakeBoldText = true
         c.drawText("Quick access", 24f, 100f, tp)
         tp.isFakeBoldText = false
         tp.color = Color.argb(180, 255, 255, 255); tp.textSize = 11f
         c.drawText("Your most-used apps", 24f, 120f, tp)
-        // Draw first 5 as a simple list; launcher-real in Phase 2
         for (i in 0 until min(5, allApps.size)) {
             val y = 142f + i * 52f
             rect.set(14f, y, W - 14f, y + 44f)
@@ -397,11 +404,14 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
             tp.color = Color.WHITE; tp.textSize = 13f; tp.textAlign = Paint.Align.LEFT
             c.drawText(allApps[i].name, 64f, y + 27f, tp)
         }
+
+        c.restore()
         c.restore()
     }
 
     private fun drawDock(c: Canvas) {
         val a = 1f - min(1f, abs(page)) * 0.3f
+        c.save()
         c.saveAlpha(a * (1f - drawerP))
         rect.set(16f, 410f, W - 16f, 468f)
         p.color = Color.argb(40, 255, 255, 255); c.drawRoundRect(rect, 29f, 29f, p)
@@ -411,20 +421,19 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
             drawIcon(c, cx, 439f, dock[i], sizeOverride = 38f, noLabel = true)
         }
         c.restore()
+        c.restore()
     }
 
     private fun drawIcon(c: Canvas, cx: Float, cy: Float, app: AppRepo.App, sizeOverride: Float? = null, noLabel: Boolean = false) {
         val sz = sizeOverride ?: 40f
-        // glass plate
-        rect.set(cx - sz/2, cy - sz/2, cx + sz/2, cy + sz/2)
+        rect.set(cx - sz / 2, cy - sz / 2, cx + sz / 2, cy + sz / 2)
         p.color = Color.argb(50, 255, 255, 255)
         c.drawRoundRect(rect, sz * .3f, sz * .3f, p)
-        // icon
         val icon = app.icon
         if (icon != null) {
             val pad = (sz * .12f).toInt()
-            icon.setBounds((cx - sz/2 + pad).toInt(), (cy - sz/2 + pad).toInt(),
-                           (cx + sz/2 - pad).toInt(), (cy + sz/2 - pad).toInt())
+            icon.setBounds((cx - sz / 2 + pad).toInt(), (cy - sz / 2 + pad).toInt(),
+                (cx + sz / 2 - pad).toInt(), (cy + sz / 2 - pad).toInt())
             icon.draw(c)
         } else {
             tp.color = Color.argb(230, 30, 40, 60); tp.textSize = sz * .5f; tp.textAlign = Paint.Align.CENTER
@@ -434,7 +443,7 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         if (!noLabel) {
             tp.color = Color.WHITE; tp.textSize = 10.5f; tp.textAlign = Paint.Align.CENTER
             val label = if (app.name.length > 10) app.name.take(9) + "…" else app.name
-            c.drawText(label, cx, cy + sz/2 + 11f, tp)
+            c.drawText(label, cx, cy + sz / 2 + 11f, tp)
         }
     }
 
@@ -443,20 +452,21 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         if (drawerP < 0.01f) return
         val y0 = (1f - drawerP) * H
         c.save(); c.translate(0f, y0)
-        // backdrop
+
         p.color = Color.argb((0.92 * 255).toInt(), 8, 12, 24)
-        path.reset(); path.addRoundRect(0f, 0f, W, H + 4f, floatArrayOf(22f, 22f, 0f, 0f), Path.Direction.CW)
+        path.reset()
+        // 8 values for 4 corners
+        path.addRoundRect(0f, 0f, W, H + 4f,
+            floatArrayOf(22f, 22f, 22f, 22f, 0f, 0f, 0f, 0f), Path.Direction.CW)
         c.drawPath(path, p)
-        // handle
-        rect.set(W/2 - 16f, 8f, W/2 + 16f, 11f)
+
+        rect.set(W / 2 - 16f, 8f, W / 2 + 16f, 11f)
         p.color = Color.argb(80, 255, 255, 255); c.drawRoundRect(rect, 2f, 2f, p)
-        // search
         rect.set(14f, 22f, W - 14f, 54f)
         p.color = Color.argb(35, 255, 255, 255); c.drawRoundRect(rect, 16f, 16f, p)
         tp.color = Color.argb(200, 255, 255, 255); tp.textSize = 11f; tp.textAlign = Paint.Align.LEFT
         c.drawText("Search apps", 34f, 42f, tp)
 
-        // scrollable grid (4 cols)
         val rowH = 66f
         val startY = 76f + drawerScroll
         val cols = 4
@@ -467,12 +477,12 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
             if (cy < 60f || cy > H + 30f) continue
             drawIcon(c, cx, cy, allApps[i])
         }
+
         c.restore()
     }
 
     // ---------------------------------------------------------------- aura
     private fun drawAura(c: Canvas, dt: Float) {
-        // touch glow
         if (auraI > 0.01f) {
             p.shader = RadialGradient(auraX, auraY, 70f,
                 Color.argb((100 * auraI).toInt(), 156, 200, 217),
@@ -484,7 +494,6 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
             c.drawCircle(auraX, auraY, 18f + (1f - auraI) * 30f, p)
             p.style = Paint.Style.FILL
         }
-        // sparks
         for (s in sparks) {
             val a = 1f - s.age / s.max
             p.color = Color.argb((a * 200).toInt(), 220, 240, 255)
@@ -534,7 +543,6 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         }
         return super.onTouchEvent(e)
     }
-    private var lastY = 0f
 
     private fun spawnSparks(x: Float, y: Float) {
         for (k in 0 until 3) {
@@ -546,7 +554,6 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
 
     private fun handleTap(x: Float, y: Float) {
         if (drawerP > 0.5f) {
-            // drawer grid
             val startY = 76f + drawerScroll
             for (i in allApps.indices) {
                 val col = i % 4; val row = i / 4
@@ -556,7 +563,6 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
             }
             return
         }
-        // home icons
         if (page > -0.5f && page < 0.5f) {
             for (i in 0 until min(8, allApps.size)) {
                 val col = i % 4; val row = i / 4
@@ -564,13 +570,11 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
                 val cy = 292f + row * 66f
                 if (abs(x - cx) < 24f && abs(y - cy) < 28f) { onLaunch?.invoke(allApps[i].pkg); return }
             }
-            // dock
             for (i in 0 until min(4, allApps.size)) {
                 val cx = 16f + (W - 32f) / 8f + i * (W - 32f) / 4f
                 if (abs(x - cx) < 24f && abs(y - 439f) < 24f) { onLaunch?.invoke(allApps[i].pkg); return }
             }
         }
-        // quick page
         if (page < -0.5f && page > -1.5f) {
             for (i in 0 until min(5, allApps.size)) {
                 val yy = 142f + i * 52f
