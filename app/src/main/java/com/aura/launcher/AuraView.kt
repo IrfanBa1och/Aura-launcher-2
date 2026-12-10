@@ -167,13 +167,6 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         page += (targetPage - page) * min(1f, dt * 12f)
         drawerP += (drawerTarget - drawerP) * min(1f, dt * 14f)
         
-        // Long Press to open Settings
-        if (auraDown && !swipeHandled && System.currentTimeMillis() - downMs > 600 && drawerP < 0.1f) {
-            swipeHandled = true
-            onSettingsRequest?.invoke()
-        }
-
-        // Environment Logic
         val isRaining = weatherCode in 51..67 || weatherCode in 80..82
         if (isRaining) {
             clockDirt = max(0f, clockDirt - dt * 0.02f) 
@@ -419,7 +412,6 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         p.color = Color.argb(150, 255, 255, 255); c.drawPath(path, p)
         p.style = Paint.Style.FILL
 
-        // Procedural Dirt
         if (clockDirt > 0.01f) {
             val numSpots = (clockDirt * 40).toInt()
             p.color = Color.argb((clockDirt * 150).toInt(), 70, 50, 30)
@@ -430,7 +422,6 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
             }
         }
 
-        // Procedural Frost
         if (clockFrost > 0.01f) {
             p.style = Paint.Style.STROKE
             p.strokeWidth = 1.5f
@@ -516,19 +507,27 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         c.translate(-page * W, 0f)
         drawClock(c)
 
+        // Search pill
         rect.set(14f, 38f, W - 14f, 72f)
         p.color = Color.argb(50, 255, 255, 255); c.drawRoundRect(rect, 17f, 17f, p)
         p.style = Paint.Style.STROKE; p.strokeWidth = 1f
         p.color = Color.argb(80, 255, 255, 255); c.drawRoundRect(rect, 17f, 17f, p)
         p.style = Paint.Style.FILL
+        
+        // Search text
         tp.color = Color.argb(220, 255, 255, 255); tp.textSize = 11f; tp.textAlign = Paint.Align.LEFT
         c.drawText("Search apps or the web", 50f, 60f, tp)
+
+        // Settings Gear Icon inside the search pill
+        tp.textAlign = Paint.Align.RIGHT
+        tp.textSize = 15f
+        c.drawText("⚙", W - 24f, 61f, tp)
 
         val cal = Calendar.getInstance()
         val days = arrayOf("Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday")
         val months = arrayOf("January","February","March","April","May","June","July","August","September","October","November","December")
         val dateStr = "${days[cal.get(Calendar.DAY_OF_WEEK) - 1]}, ${cal.get(Calendar.DAY_OF_MONTH)} ${months[cal.get(Calendar.MONTH)]}"
-        tp.color = Color.WHITE; tp.textSize = 11f
+        tp.color = Color.WHITE; tp.textSize = 11f; tp.textAlign = Paint.Align.LEFT
         c.drawText(dateStr, 16f, 96f, tp)
 
         val n = min(8, allApps.size)
@@ -645,7 +644,6 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         rect.set(W / 2 - 16f, 8f, W / 2 + 16f, 11f)
         p.color = Color.argb(80, 255, 255, 255); c.drawRoundRect(rect, 2f, 2f, p)
 
-        // Search Bar
         rect.set(14f, 22f, W - 14f, 54f)
         p.color = Color.argb(35, 255, 255, 255); c.drawRoundRect(rect, 16f, 16f, p)
         tp.color = Color.argb(220, 255, 255, 255); tp.textSize = 11f; tp.textAlign = Paint.Align.LEFT
@@ -781,7 +779,14 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
             }
             return
         }
+        
         if (page > -0.5f && page < 0.5f) {
+            // Check Settings Gear icon tap first
+            if (x > W - 60f && y > 38f && y < 72f) {
+                onSettingsRequest?.invoke()
+                return
+            }
+            
             for (i in 0 until min(8, allApps.size)) {
                 val col = i % 4; val row = i / 4
                 val cx = (W / 4) * col + W / 8
@@ -793,6 +798,7 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
                 if (abs(x - cx) < 20f && abs(y - dockY) < 20f) { onLaunch?.invoke(allApps[i].pkg); return }
             }
         }
+        
         if (page < -0.5f && page > -1.5f) {
             for (i in 0 until min(5, allApps.size)) {
                 val yy = 142f + i * 52f
