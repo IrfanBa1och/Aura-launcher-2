@@ -2,21 +2,25 @@ package com.aura.launcher
 
 import android.Manifest
 import android.app.Activity
-import android.app.AlertDialog
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
+import android.widget.FrameLayout
 
 class MainActivity : Activity() {
     private lateinit var view: AuraView
     private lateinit var prefs: Prefs
     private lateinit var weatherSystem: WeatherSystem
+    private lateinit var searchInput: EditText
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -26,28 +30,59 @@ class MainActivity : Activity() {
         window.navigationBarColor = Color.TRANSPARENT
         
         prefs = Prefs(this)
+        
+        // Setup root FrameLayout to overlay the EditText
+        val root = FrameLayout(this)
+        
         view = AuraView(this, prefs)
         view.onLaunch = ::launch
-        
-        // Handle long-press for Settings
         view.onSettingsRequest = {
             startActivity(Intent(this, SettingsActivity::class.java))
         }
         
-        // Handle tapping the search bar in the drawer
-        view.onSearchRequest = {
-            showSearchDialog()
+        // The invisible search input
+        searchInput = EditText(this).apply {
+            background = null
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.argb(150, 255, 255, 255))
+            hint = "Search apps..."
+            setSingleLine(true)
+            visibility = View.GONE
+            setPadding(30, 0, 30, 0)
         }
         
-        setContentView(view)
+        root.addView(view, FrameLayout.LayoutParams(-1, -1))
+        root.addView(searchInput, FrameLayout.LayoutParams(-1, -2))
+        setContentView(root)
 
-        // Load apps
+        // Handle search bar tap
+        view.onSearchRequest = {
+            val params = searchInput.layoutParams as FrameLayout.LayoutParams
+            // Match the visual canvas coordinates (S = width / 240f)
+            val S = resources.displayMetrics.widthPixels / 240f
+            params.topMargin = (24 * S).toInt() // 22f + a bit of padding
+            params.leftMargin = (14 * S).toInt()
+            params.rightMargin = (14 * S).toInt()
+            params.height = (32 * S).toInt()
+            searchInput.layoutParams = params
+            
+            searchInput.visibility = View.VISIBLE
+            searchInput.requestFocus()
+            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.showSoftInput(searchInput, InputMethodManager.SHOW_IMPLICIT)
+        }
+
+        searchInput.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(s: Editable?) { view.setSearchQuery(s.toString()) }
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+        })
+
         Thread {
             val apps = AppRepo(this).load()
             runOnUiThread { view.setApps(apps) }
         }.apply { priority = Thread.MIN_PRIORITY }.start()
 
-        // Permissions
         if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION), 101)
         }
@@ -58,28 +93,6 @@ class MainActivity : Activity() {
         weatherSystem.start()
     }
 
-    private fun showSearchDialog() {
-        val input = EditText(this)
-        input.setText(view.getSearchQuery())
-        
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("Search Apps")
-            .setView(input)
-            .setPositiveButton("Done", null)
-            .setNegativeButton("Clear", { _, _ -> view.setSearchQuery("") })
-            .create()
-            
-        // Live update the canvas as you type
-        input.addTextChangedListener(object : TextWatcher {
-            override fun afterTextChanged(s: Editable?) { view.setSearchQuery(s.toString()) }
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-        })
-        
-        dialog.setOnDismissListener { view.setSearchQuery("") } // Optional: clear on close
-        dialog.show()
-    }
-
     private fun launch(pkg: String) {
         val i = packageManager.getLaunchIntentForPackage(pkg) ?: return
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
@@ -88,12 +101,26 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
+        closeSearch()
         view.collapseDrawer()
+    }
+
+    private fun closeSearch() {
+        searchInput.visibility = View.GONE
+        searchInput.setText("")
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        imm.hideSoftInputFromWindow(searchInput.windowToken, 0)
     }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        view.handleBack()
+        if (searchInput.visibility == View.VISIBLE) {
+            closeSearch()
+            return
+        }
+        if (!view.handleBack()) {
+            // If the view didn't handle back, do nothing (Launcher should not exit)
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
