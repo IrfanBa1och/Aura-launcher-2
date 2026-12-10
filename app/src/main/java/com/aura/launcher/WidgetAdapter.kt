@@ -23,7 +23,8 @@ class WidgetAdapter(private val context: Context, private val widgets: List<AppW
         if (widget.previewImage != null) {
             img.setImageDrawable(widget.previewImage)
         } else {
-            img.setImageDrawable(context.getDrawable(android.R.drawable.ic_menu_gallery))
+            // Use setImageResource for integer resource IDs
+            img.setImageResource(android.R.drawable.ic_menu_gallery)
         }
         
         txt.text = widget.label
