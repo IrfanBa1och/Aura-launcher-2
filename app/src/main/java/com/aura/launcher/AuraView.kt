@@ -17,6 +17,7 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
     var onSettingsRequest: (() -> Unit)? = null
     var onSearchRequest: (() -> Unit)? = null
     var onAddAppRequest: (() -> Unit)? = null
+    var onAddWidgetRequest: (() -> Unit)? = null
     var onAppLongPress: ((AppRepo.App) -> Unit)? = null
 
     var isSearching = false
@@ -67,7 +68,7 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         }
     }
 
-    // Weather & Environment
+    // Weather
     private var weatherCode = 0
     private var windSpeed = 0f
     private var temperature = 20f
@@ -158,7 +159,7 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         
         val savedDock = prefs.dockApps.split(",").filter { it.isNotBlank() }
         if (savedDock.isEmpty()) {
-            dockApps = allApps.takeLast(prefs.dockSize).toMutableList() // Default to last N apps
+            dockApps = allApps.takeLast(prefs.dockSize).toMutableList()
         } else {
             dockApps = savedDock.mapNotNull { pkg -> allApps.find { it.pkg == pkg } }.toMutableList()
         }
@@ -503,7 +504,6 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         }
     }
 
-    // --- FIXED LAG: Cached by package name, not string concatenation ---
     private fun getIconBitmap(app: AppRepo.App, targetPx: Int): Bitmap? {
         if (targetPx <= 0) return null
         val key = app.pkg
@@ -531,7 +531,6 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         p.alpha = 255; p.color = Color.WHITE; p.isFilterBitmap = true
         c.save()
         if (wobblePhase > 0f) {
-            // Smoother sine wave animation
             val angle = sin(t * 12f + wobblePhase) * 3f
             c.translate(cx, cy)
             c.rotate(angle)
@@ -549,7 +548,6 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         }
         
         if (showDelete) {
-            // Make hitbox a bit bigger visually
             p.color = Color.rgb(230, 60, 60)
             c.drawCircle(cx - iconSz/2 + 4f, cy - iconSz/2 + 4f, 8f, p)
             tp.color = Color.WHITE; tp.textSize = 10f; tp.textAlign = Paint.Align.CENTER; tp.isFakeBoldText = true
@@ -599,7 +597,12 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
             // Add App Button
             rect.set(W - 130f, 85f, W - 68f, 105f)
             p.color = Color.argb(200, 50, 200, 100); c.drawRoundRect(rect, 10f, 10f, p)
-            c.drawText("+ Add App", W - 99f, 97f, tp)
+            c.drawText("+ App", W - 99f, 97f, tp)
+            
+            // Add Widget Button
+            rect.set(W - 200f, 85f, W - 138f, 105f)
+            p.color = Color.argb(200, 220, 130, 50); c.drawRoundRect(rect, 10f, 10f, p)
+            c.drawText("+ Widget", W - 169f, 97f, tp)
         } else {
             val cal = Calendar.getInstance()
             val days = arrayOf("Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday")
@@ -1030,12 +1033,18 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
             if (isEditing) {
                 if (x > W - 60f && y > 85f && y < 105f) { isEditing = false; return }
                 if (x > W - 130f && x < W - 68f && y > 85f && y < 105f) { onAddAppRequest?.invoke(); return }
+                if (x > W - 200f && x < W - 138f && y > 85f && y < 105f) { onAddWidgetRequest?.invoke(); return }
                 isEditing = false
                 return
             }
             
-            if (x > W - 60f && y > 38f && y < 72f) {
-                onSettingsRequest?.invoke()
+            // Search bar tap
+            if (y > 38f && y < 72f) {
+                if (x > W - 60f) {
+                    onSettingsRequest?.invoke()
+                } else {
+                    onSearchRequest?.invoke()
+                }
                 return
             }
             
