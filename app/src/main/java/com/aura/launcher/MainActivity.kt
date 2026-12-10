@@ -3,6 +3,8 @@ package com.aura.launcher
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.appwidget.AppWidgetHost
+import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -12,8 +14,10 @@ import android.os.Bundle
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -24,6 +28,11 @@ class MainActivity : Activity() {
     private lateinit var prefs: Prefs
     private lateinit var weatherSystem: WeatherSystem
     private lateinit var searchInput: EditText
+    private lateinit var widgetContainer: FrameLayout
+    
+    private lateinit var appWidgetHost: AppWidgetHost
+    private val REQUEST_PICK_APPWIDGET = 1
+    private val REQUEST_CREATE_APPWIDGET = 2
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -39,6 +48,7 @@ class MainActivity : Activity() {
         view.onLaunch = ::launch
         view.onSettingsRequest = { startActivity(Intent(this, SettingsActivity::class.java)) }
         view.onAddAppRequest = { showAddAppDialog() }
+        view.onAddWidgetRequest = { pickWidget() }
         
         // Handle app long press (App Info, Uninstall, etc.)
         view.onAppLongPress = { app ->
@@ -59,13 +69,17 @@ class MainActivity : Activity() {
             background = null
             setTextColor(Color.WHITE)
             setHintTextColor(Color.argb(150, 255, 255, 255))
-            hint = "Search apps..."
+            hint = "Search apps or the web..."
             setSingleLine(true)
             visibility = View.GONE
             setPadding(30, 0, 30, 0)
+            imeOptions = EditorInfo.IME_ACTION_SEARCH
         }
         
+        widgetContainer = FrameLayout(this)
+        
         root.addView(view, FrameLayout.LayoutParams(-1, -1))
+        root.addView(widgetContainer, FrameLayout.LayoutParams(-1, 300)) // Top area for widgets
         root.addView(searchInput, FrameLayout.LayoutParams(-1, -2))
         setContentView(root)
 
@@ -90,6 +104,19 @@ class MainActivity : Activity() {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
         })
+        
+        // Web Search Trigger
+        searchInput.setOnEditorActionListener { _, actionId, event ->
+            if (actionId == EditorInfo.IME_ACTION_SEARCH || event?.keyCode == KeyEvent.KEYCODE_ENTER) {
+                val query = searchInput.text.toString()
+                if (query.isNotBlank()) {
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=${Uri.encode(query)}"))
+                    startActivity(intent)
+                    closeSearch()
+                }
+                true
+            } else false
+        }
 
         Thread {
             val apps = AppRepo(this).load()
@@ -104,6 +131,69 @@ class MainActivity : Activity() {
             runOnUiThread { view.updateWeather(code, wind, temp) }
         }
         weatherSystem.start()
+        
+        // Setup Widget Host
+        appWidgetHost = AppWidgetHost(this, 1024)
+        appWidgetHost.startListening()
+    }
+
+    private fun pickWidget() {
+        val appWidgetManager = AppWidgetManager.getInstance(this)
+        if (!appWidgetManager.isRequestPinAppWidgetSupported) {
+            // Fallback, usually works
+        }
+        val appWidgetId = appWidgetHost.allocateAppWidgetId()
+        val pickIntent = Intent(AppWidgetManager.ACTION_APPWIDGET_PICK)
+        pickIntent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+        startActivityForResult(pickIntent, REQUEST_PICK_APPWIDGET)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode == RESULT_OK) {
+            if (requestCode == REQUEST_PICK_APPWIDGET) {
+                val appWidgetId = data?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, -1) ?: -1
+                if (appWidgetId != -1) {
+                    val appWidgetManager = AppWidgetManager.getInstance(this)
+                    val appWidgetInfo = appWidgetManager.getAppWidgetInfo(appWidgetId)
+                    if (appWidgetInfo.configure != null) {
+                        val intent = Intent(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE)
+                        intent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
+                        startActivityForResult(intent, REQUEST_CREATE_APPWIDGET)
+                    } else {
+                        createWidgetView(appWidgetId)
+                    }
+                }
+            } else if (requestCode == REQUEST_CREATE_APPWIDGET) {
+                val appWidgetId = data?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, -1) ?: -1
+                if (appWidgetId != -1) {
+                    createWidgetView(appWidgetId)
+                }
+            }
+        }
+    }
+
+    private fun createWidgetView(appWidgetId: Int) {
+        val appWidgetManager = AppWidgetManager.getInstance(this)
+        val appWidgetInfo = appWidgetManager.getAppWidgetInfo(appWidgetId)
+        if (appWidgetInfo != null) {
+            val hostView = appWidgetHost.createView(this, appWidgetId, appWidgetInfo)
+            
+            // Long press widget to remove
+            hostView.setOnLongClickListener {
+                widgetContainer.removeView(hostView)
+                appWidgetHost.deleteAppWidgetId(appWidgetId)
+                true
+            }
+            
+            val params = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT)
+            params.topMargin = 200 // Position below clock
+            params.leftMargin = 40
+            params.rightMargin = 40
+            hostView.layoutParams = params
+            
+            widgetContainer.addView(hostView)
+        }
     }
 
     private fun showAddAppDialog() {
