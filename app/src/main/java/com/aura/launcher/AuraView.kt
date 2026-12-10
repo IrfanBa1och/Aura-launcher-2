@@ -11,6 +11,8 @@ import kotlin.math.*
 class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
 
     var onLaunch: ((String) -> Unit)? = null
+    var onSettingsRequest: (() -> Unit)? = null
+    var onSearchRequest: (() -> Unit)? = null
 
     private var S = 1f
     private var W = 240f
@@ -28,6 +30,8 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
     private var appsScroll = 0f
 
     private var allApps: List<AppRepo.App> = emptyList()
+    private var filteredApps: List<AppRepo.App> = emptyList()
+    private var searchQuery = ""
 
     // Weather & Environment
     private var weatherCode = 0
@@ -90,10 +94,23 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         p.isDither = true
     }
 
-    fun setApps(list: List<AppRepo.App>) { allApps = list; iconCache.clear() }
+    fun setApps(list: List<AppRepo.App>) { 
+        allApps = list
+        setSearchQuery(searchQuery)
+        iconCache.clear() 
+    }
+
+    fun setSearchQuery(q: String) {
+        searchQuery = q
+        filteredApps = if (q.isBlank()) allApps else allApps.filter { it.name.contains(q, ignoreCase = true) }
+    }
+
+    fun getSearchQuery(): String = searchQuery
+
     fun collapseDrawer() { drawerTarget = 0f; targetPage = 0f }
     
     fun updateWeather(code: Int, wind: Float, temp: Float) {
+        if (!prefs.weatherEnabled) return
         this.weatherCode = code
         this.windSpeed = wind
         this.temperature = temp
@@ -121,7 +138,6 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         try { renderFrame(canvas) }
         catch (e: Throwable) {
             android.util.Log.e("AURA", "onDraw crashed", e)
-            canvas.drawColor(0xFF000000.toInt())
         }
     }
 
@@ -151,19 +167,25 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         page += (targetPage - page) * min(1f, dt * 12f)
         drawerP += (drawerTarget - drawerP) * min(1f, dt * 14f)
         
-        // Clock Environment Logic
+        // Long Press to open Settings
+        if (auraDown && !swipeHandled && System.currentTimeMillis() - downMs > 600 && drawerP < 0.1f) {
+            swipeHandled = true
+            onSettingsRequest?.invoke()
+        }
+
+        // Environment Logic
         val isRaining = weatherCode in 51..67 || weatherCode in 80..82
         if (isRaining) {
-            clockDirt = max(0f, clockDirt - dt * 0.02f) // Rain washes dirt away
+            clockDirt = max(0f, clockDirt - dt * 0.02f) 
         } else {
-            val windFactor = 1f + (windSpeed / 10f) // Wind blows dirt onto clock
-            clockDirt = min(1f, clockDirt + (dt / 5400f) * windFactor) // 1.5 hours to fully dirty
+            val windFactor = 1f + (windSpeed / 10f) 
+            clockDirt = min(1f, clockDirt + (dt / 5400f) * windFactor) 
         }
         
         if (temperature < 2f) {
-            clockFrost = min(1f, clockFrost + dt / 1800f) // 30 mins to frost
+            clockFrost = min(1f, clockFrost + dt / 1800f) 
         } else {
-            clockFrost = max(0f, clockFrost - dt / 600f) // 10 mins to melt
+            clockFrost = max(0f, clockFrost - dt / 600f) 
         }
 
         val f = timeDigits()
@@ -189,7 +211,6 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         val hour = nowHour()
         var sky = Palettes.forHour(hour)
         
-        // Blend sky to gray if raining/overcast
         if (weatherCode in 3..99) {
             val gray = Color.rgb(100, 110, 120)
             sky = sky.copy(
@@ -202,13 +223,11 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         val night = if (hour < 4.5 || hour > 20.5) 1f else if (hour in 6.5..18.5) 0f
             else if (hour <= 6.5) (6.5f - hour.toFloat()) / 2f else (hour.toFloat() - 18.5f) / 2f
 
-        p.shader = LinearGradient(0f, 0f, 0f, H,
-            intArrayOf(sky.top, sky.mid, sky.hor, sky.hor),
-            floatArrayOf(0f, .42f, .68f, 1f), Shader.TileMode.CLAMP)
+        p.shader = LinearGradient(0f, 0f, 0f, H, intArrayOf(sky.top, sky.mid, sky.hor, sky.hor), floatArrayOf(0f, .42f, .68f, 1f), Shader.TileMode.CLAMP)
         c.drawRect(0f, 0f, W, H, p)
         p.shader = null
 
-        if (night > 0.02f && weatherCode == 0) { // Stars only if clear
+        if (night > 0.02f && weatherCode == 0) {
             for (s in stars) {
                 val a = night * (0.4f + 0.6f * (0.5f + 0.5f * sin(t * 1.7f + s[3])))
                 p.color = Color.argb((a * 255).toInt(), 255, 255, 255)
@@ -239,7 +258,6 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         ridge(c, sky.r1, 0.55f * H, 12f, 2.0f, 0.40f, 60f)
         ridge(c, sky.r2, 0.68f * H, 14f, 4.0f, 0.50f, 100f)
 
-        // Wind particles (dust)
         if (windSpeed > 5f) {
             p.color = Color.argb(50, 255, 255, 255)
             for (w in windParticles) {
@@ -248,7 +266,6 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
             }
         }
 
-        // Rain or Snow
         if (weatherCode in 51..67 || weatherCode in 80..82) {
             p.color = Color.argb(120, 200, 220, 255)
             p.strokeWidth = 1.5f
@@ -311,9 +328,7 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
             val hue = (1 - night) * (330 + k * 30 + 30 * sin(t * .4f + k)) + night * (140 + k * 50)
             val hh = ((hue % 360 + 360) % 360)
             val col = Color.HSVToColor(floatArrayOf(hh, 0.7f, 0.65f))
-            p.shader = LinearGradient(0f, y0 - 20f, 0f, y0 + 90f,
-                intArrayOf(Color.TRANSPARENT, Color.argb((.5f * m * 255).toInt(), Color.red(col), Color.green(col), Color.blue(col)), Color.TRANSPARENT),
-                null, Shader.TileMode.CLAMP)
+            p.shader = LinearGradient(0f, y0 - 20f, 0f, y0 + 90f, intArrayOf(Color.TRANSPARENT, Color.argb((.5f * m * 255).toInt(), Color.red(col), Color.green(col), Color.blue(col)), Color.TRANSPARENT), null, Shader.TileMode.CLAMP)
             path.reset()
             path.moveTo(0f, y0)
             var x = 0f
@@ -404,13 +419,25 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         p.color = Color.argb(150, 255, 255, 255); c.drawPath(path, p)
         p.style = Paint.Style.FILL
 
-        // Dirt and Frost overlays
+        // Procedural Dirt
         if (clockDirt > 0.01f) {
-            p.color = Color.argb((clockDirt * 120).toInt(), 70, 50, 30) // Mud/Dirt color
-            c.drawPath(path, p)
+            val numSpots = (clockDirt * 40).toInt()
+            p.color = Color.argb((clockDirt * 150).toInt(), 70, 50, 30)
+            for (s in 0 until numSpots) {
+                val dx = ((s * 37 + i * 11) % w.toInt()) - w / 2
+                val dy = ((s * 23 + i * 17) % h.toInt()) - h / 2
+                c.drawCircle(cx + dx, cy + dy, 1.5f + (s % 3) * 0.5f, p)
+            }
         }
+
+        // Procedural Frost
         if (clockFrost > 0.01f) {
-            p.color = Color.argb((clockFrost * 150).toInt(), 200, 230, 255) // Ice color
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = 1.5f
+            p.color = Color.argb((clockFrost * 200).toInt(), 220, 240, 255)
+            c.drawPath(path, p)
+            p.style = Paint.Style.FILL
+            p.color = Color.argb((clockFrost * 60).toInt(), 200, 230, 255)
             c.drawPath(path, p)
         }
 
@@ -550,20 +577,20 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         c.drawText("All apps", 24f, 100f, tp)
         tp.isFakeBoldText = false
         tp.color = Color.argb(180, 255, 255, 255); tp.textSize = 11f
-        c.drawText("${allApps.size} apps installed", 24f, 120f, tp)
+        c.drawText("${filteredApps.size} apps installed", 24f, 120f, tp)
 
         val maxScroll = apMaxScroll()
         val scroll = appsScroll.coerceIn(0f, maxScroll)
 
-        val rows = (allApps.size + AP_COLS - 1) / AP_COLS
+        val rows = (filteredApps.size + AP_COLS - 1) / AP_COLS
         for (i in 0 until rows) {
             for (col in 0 until AP_COLS) {
                 val idx = i * AP_COLS + col
-                if (idx >= allApps.size) break
+                if (idx >= filteredApps.size) break
                 val cx = (W / AP_COLS) * col + W / (AP_COLS * 2)
                 val cy = AP_GRID_TOP + i * AP_ROW_H - scroll
                 if (cy < -AP_ROW_H || cy > H + AP_ROW_H) continue
-                drawIcon(c, cx, cy, allApps[idx])
+                drawIcon(c, cx, cy, filteredApps[idx])
             }
         }
         if (maxScroll > 1f) drawScrollbar(c, AP_GRID_TOP, H - AP_BOT_PAD, maxScroll, scroll)
@@ -584,11 +611,11 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
     }
 
     private fun drMaxScroll(): Float {
-        val rows = (allApps.size + DR_COLS - 1) / DR_COLS
+        val rows = (filteredApps.size + DR_COLS - 1) / DR_COLS
         return max(0f, (rows * DR_ROW_H) - (H - DR_GRID_TOP - DR_BOT_PAD))
     }
     private fun apMaxScroll(): Float {
-        val rows = (allApps.size + AP_COLS - 1) / AP_COLS
+        val rows = (filteredApps.size + AP_COLS - 1) / AP_COLS
         return max(0f, (rows * AP_ROW_H) - (H - AP_GRID_TOP - AP_BOT_PAD))
     }
 
@@ -618,23 +645,25 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         rect.set(W / 2 - 16f, 8f, W / 2 + 16f, 11f)
         p.color = Color.argb(80, 255, 255, 255); c.drawRoundRect(rect, 2f, 2f, p)
 
+        // Search Bar
         rect.set(14f, 22f, W - 14f, 54f)
         p.color = Color.argb(35, 255, 255, 255); c.drawRoundRect(rect, 16f, 16f, p)
         tp.color = Color.argb(220, 255, 255, 255); tp.textSize = 11f; tp.textAlign = Paint.Align.LEFT
-        c.drawText("${allApps.size} apps · scroll to browse", 34f, 42f, tp)
+        val searchTxt = if (searchQuery.isBlank()) "${filteredApps.size} apps · tap to search" else "Search: $searchQuery"
+        c.drawText(searchTxt, 34f, 42f, tp)
 
         val maxScroll = drMaxScroll()
         val scroll = drawerScroll.coerceIn(0f, maxScroll)
 
-        val rows = (allApps.size + DR_COLS - 1) / DR_COLS
+        val rows = (filteredApps.size + DR_COLS - 1) / DR_COLS
         for (i in 0 until rows) {
             for (col in 0 until DR_COLS) {
                 val idx = i * DR_COLS + col
-                if (idx >= allApps.size) break
+                if (idx >= filteredApps.size) break
                 val cx = (W / DR_COLS) * col + W / (DR_COLS * 2)
                 val cy = DR_GRID_TOP + i * DR_ROW_H - scroll
                 if (cy < -DR_ROW_H || cy > H + DR_ROW_H) continue
-                drawIcon(c, cx, cy, allApps[idx])
+                drawIcon(c, cx, cy, filteredApps[idx])
             }
         }
 
@@ -724,29 +753,30 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
 
     private fun handleTap(x: Float, y: Float) {
         if (drawerP > 0.5f) {
+            if (y > 22f && y < 54f) { onSearchRequest?.invoke(); return }
             val scroll = drawerScroll.coerceIn(0f, drMaxScroll())
-            val rows = (allApps.size + DR_COLS - 1) / DR_COLS
+            val rows = (filteredApps.size + DR_COLS - 1) / DR_COLS
             for (i in 0 until rows) {
                 for (col in 0 until DR_COLS) {
                     val idx = i * DR_COLS + col
-                    if (idx >= allApps.size) break
+                    if (idx >= filteredApps.size) break
                     val cx = (W / DR_COLS) * col + W / (DR_COLS * 2)
                     val cy = DR_GRID_TOP + i * DR_ROW_H - scroll
-                    if (abs(x - cx) < 20f && abs(y - cy) < 22f) { onLaunch?.invoke(allApps[idx].pkg); return }
+                    if (abs(x - cx) < 20f && abs(y - cy) < 22f) { onLaunch?.invoke(filteredApps[idx].pkg); return }
                 }
             }
             return
         }
         if (page > 0.5f) {
             val scroll = appsScroll.coerceIn(0f, apMaxScroll())
-            val rows = (allApps.size + AP_COLS - 1) / AP_COLS
+            val rows = (filteredApps.size + AP_COLS - 1) / AP_COLS
             for (i in 0 until rows) {
                 for (col in 0 until AP_COLS) {
                     val idx = i * AP_COLS + col
-                    if (idx >= allApps.size) break
+                    if (idx >= filteredApps.size) break
                     val cx = (W / AP_COLS) * col + W / (AP_COLS * 2)
                     val cy = AP_GRID_TOP + i * AP_ROW_H - scroll
-                    if (abs(x - cx) < 20f && abs(y - cy) < 22f) { onLaunch?.invoke(allApps[idx].pkg); return }
+                    if (abs(x - cx) < 20f && abs(y - cy) < 22f) { onLaunch?.invoke(filteredApps[idx].pkg); return }
                 }
             }
             return
