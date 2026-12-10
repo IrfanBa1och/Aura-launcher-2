@@ -2,6 +2,7 @@ package com.aura.launcher
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -9,7 +10,6 @@ import android.graphics.Color
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
-import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
@@ -30,17 +30,14 @@ class MainActivity : Activity() {
         window.navigationBarColor = Color.TRANSPARENT
         
         prefs = Prefs(this)
-        
-        // Setup root FrameLayout to overlay the EditText
         val root = FrameLayout(this)
         
         view = AuraView(this, prefs)
         view.onLaunch = ::launch
-        view.onSettingsRequest = {
-            startActivity(Intent(this, SettingsActivity::class.java))
-        }
+        view.onSettingsRequest = { startActivity(Intent(this, SettingsActivity::class.java)) }
         
-        // The invisible search input
+        view.onAddAppRequest = { showAddAppDialog() }
+        
         searchInput = EditText(this).apply {
             background = null
             setTextColor(Color.WHITE)
@@ -55,18 +52,17 @@ class MainActivity : Activity() {
         root.addView(searchInput, FrameLayout.LayoutParams(-1, -2))
         setContentView(root)
 
-        // Handle search bar tap
         view.onSearchRequest = {
             val params = searchInput.layoutParams as FrameLayout.LayoutParams
-            // Match the visual canvas coordinates (S = width / 240f)
             val S = resources.displayMetrics.widthPixels / 240f
-            params.topMargin = (24 * S).toInt() // 22f + a bit of padding
+            params.topMargin = (24 * S).toInt()
             params.leftMargin = (14 * S).toInt()
             params.rightMargin = (14 * S).toInt()
             params.height = (32 * S).toInt()
             searchInput.layoutParams = params
             
             searchInput.visibility = View.VISIBLE
+            view.isSearching = true
             searchInput.requestFocus()
             val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
             imm.showSoftInput(searchInput, InputMethodManager.SHOW_IMPLICIT)
@@ -93,10 +89,32 @@ class MainActivity : Activity() {
         weatherSystem.start()
     }
 
+    private fun showAddAppDialog() {
+        val availableApps = view.getAllApps().filter { app -> !view.getHomeApps().any { it.pkg == app.pkg } }
+        if (availableApps.isEmpty()) return
+
+        val names = availableApps.map { it.name }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Add App to Home")
+            .setItems(names) { _, which ->
+                val app = availableApps[which]
+                view.addAppToHome(app)
+            }
+            .show()
+    }
+
     private fun launch(pkg: String) {
         val i = packageManager.getLaunchIntentForPackage(pkg) ?: return
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
         try { startActivity(i) } catch (_: Exception) {}
+    }
+
+    private fun closeSearch() {
+        searchInput.visibility = View.GONE
+        searchInput.setText("")
+        view.isSearching = false
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        imm.hideSoftInputFromWindow(searchInput.windowToken, 0)
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -105,22 +123,13 @@ class MainActivity : Activity() {
         view.collapseDrawer()
     }
 
-    private fun closeSearch() {
-        searchInput.visibility = View.GONE
-        searchInput.setText("")
-        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-        imm.hideSoftInputFromWindow(searchInput.windowToken, 0)
-    }
-
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         if (searchInput.visibility == View.VISIBLE) {
             closeSearch()
             return
         }
-        if (!view.handleBack()) {
-            // If the view didn't handle back, do nothing (Launcher should not exit)
-        }
+        view.handleBack()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
