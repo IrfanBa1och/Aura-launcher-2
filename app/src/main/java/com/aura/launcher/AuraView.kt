@@ -2,7 +2,10 @@ package com.aura.launcher
 
 import android.content.Context
 import android.graphics.*
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import java.util.Calendar
@@ -30,14 +33,27 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
     private var appsScroll = 0f
 
     private var allApps: List<AppRepo.App> = emptyList()
+    private var homeApps: MutableList<AppRepo.App> = mutableListOf()
     private var filteredApps: List<AppRepo.App> = emptyList()
     private var searchQuery = ""
+
+    // Edit Mode
+    private var isEditing = false
+    private var draggedIdx = -1
+    private var dragX = 0f
+    private var dragY = 0f
+    private var touchStartX = 0f
+    private var touchStartY = 0f
+    private val handler = Handler(Looper.getMainLooper())
+    private val longPressRunnable = Runnable { 
+        isEditing = true
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+    }
 
     // Weather & Environment
     private var weatherCode = 0
     private var windSpeed = 0f
     private var temperature = 20f
-    
     private var clockDirt = 0f
     private var clockFrost = 0f
     
@@ -96,8 +112,23 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
 
     fun setApps(list: List<AppRepo.App>) { 
         allApps = list
+        rebuildHomeApps()
         setSearchQuery(searchQuery)
         iconCache.clear() 
+    }
+    
+    private fun rebuildHomeApps() {
+        val savedPkgs = prefs.homeApps.split(",").filter { it.isNotBlank() }
+        if (savedPkgs.isEmpty()) {
+            // Default first 8 apps if nothing saved
+            homeApps = allApps.take(8).toMutableList()
+        } else {
+            homeApps = savedPkgs.mapNotNull { pkg -> allApps.find { it.pkg == pkg } }.toMutableList()
+        }
+    }
+    
+    private fun saveHomeApps() {
+        prefs.homeApps = homeApps.joinToString(",") { it.pkg }
     }
 
     fun setSearchQuery(q: String) {
@@ -105,9 +136,7 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         filteredApps = if (q.isBlank()) allApps else allApps.filter { it.name.contains(q, ignoreCase = true) }
     }
 
-    fun getSearchQuery(): String = searchQuery
-
-    fun collapseDrawer() { drawerTarget = 0f; targetPage = 0f }
+    fun collapseDrawer() { drawerTarget = 0f; targetPage = 0f; isEditing = false }
     
     fun updateWeather(code: Int, wind: Float, temp: Float) {
         if (!prefs.weatherEnabled) return
@@ -116,9 +145,11 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         this.temperature = temp
     }
 
-    fun handleBack() {
-        if (drawerTarget > 0.5f || drawerP > 0.5f) { drawerTarget = 0f; return }
-        if (targetPage != 0f || abs(page) > 0.01f) { targetPage = 0f; return }
+    fun handleBack(): Boolean {
+        if (isEditing) { isEditing = false; return true }
+        if (drawerTarget > 0.5f || drawerP > 0.5f) { drawerTarget = 0f; return true }
+        if (targetPage != 0f || abs(page) > 0.01f) { targetPage = 0f; return true }
+        return false
     }
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
@@ -136,9 +167,7 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
 
     override fun onDraw(canvas: Canvas) {
         try { renderFrame(canvas) }
-        catch (e: Throwable) {
-            android.util.Log.e("AURA", "onDraw crashed", e)
-        }
+        catch (e: Throwable) { android.util.Log.e("AURA", "onDraw crashed", e) }
     }
 
     private fun renderFrame(canvas: Canvas) {
@@ -175,11 +204,8 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
             clockDirt = min(1f, clockDirt + (dt / 5400f) * windFactor) 
         }
         
-        if (temperature < 2f) {
-            clockFrost = min(1f, clockFrost + dt / 1800f) 
-        } else {
-            clockFrost = max(0f, clockFrost - dt / 600f) 
-        }
+        if (temperature < 2f) clockFrost = min(1f, clockFrost + dt / 1800f) 
+        else clockFrost = max(0f, clockFrost - dt / 600f) 
 
         val f = timeDigits()
         val want = charArrayOf(f[0], f[1], f[2], f[3])
@@ -203,14 +229,9 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
     private fun drawScene(c: Canvas) {
         val hour = nowHour()
         var sky = Palettes.forHour(hour)
-        
         if (weatherCode in 3..99) {
             val gray = Color.rgb(100, 110, 120)
-            sky = sky.copy(
-                top = blend(sky.top, gray, 0.5f), 
-                mid = blend(sky.mid, gray, 0.5f), 
-                hor = blend(sky.hor, gray, 0.5f)
-            )
+            sky = sky.copy(top = blend(sky.top, gray, 0.5f), mid = blend(sky.mid, gray, 0.5f), hor = blend(sky.hor, gray, 0.5f))
         }
         
         val night = if (hour < 4.5 || hour > 20.5) 1f else if (hour in 6.5..18.5) 0f
@@ -230,8 +251,7 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
 
         val sunU = ((hour - 6) / 12.0).coerceIn(0.0, 1.0).toFloat()
         val (sx, sy) = bez(sunU)
-        val sunA = if (hour < 5.4 || hour > 18.6 || weatherCode > 3) 0f
-            else min(1f, min((hour - 5.4).toFloat() / .6f, (18.6f - hour.toFloat()) / .6f))
+        val sunA = if (hour < 5.4 || hour > 18.6 || weatherCode > 3) 0f else min(1f, min((hour - 5.4).toFloat() / .6f, (18.6f - hour.toFloat()) / .6f))
         if (sunA > 0.02f) {
             drawGlow(c, sx, sy, 78f, Color.argb((130 * sunA).toInt(), 255, 214, 130))
             p.color = Color.argb((255 * sunA).toInt(), 255, 220, 130)
@@ -391,8 +411,7 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
             p.style = Paint.Style.STROKE; p.strokeWidth = 1f
             p.color = Color.argb(110, 255, 255, 255); c.drawRoundRect(rect, 9f, 9f, p)
             p.style = Paint.Style.FILL
-            tp.color = Color.WHITE; tp.textSize = 9.5f; tp.textAlign = Paint.Align.CENTER
-            tp.isFakeBoldText = true
+            tp.color = Color.WHITE; tp.textSize = 9.5f; tp.textAlign = Paint.Align.CENTER; tp.isFakeBoldText = true
             c.drawText(ap, CX, CY + 55.5f, tp)
             tp.isFakeBoldText = false
         }
@@ -423,8 +442,7 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         }
 
         if (clockFrost > 0.01f) {
-            p.style = Paint.Style.STROKE
-            p.strokeWidth = 1.5f
+            p.style = Paint.Style.STROKE; p.strokeWidth = 1.5f
             p.color = Color.argb((clockFrost * 200).toInt(), 220, 240, 255)
             c.drawPath(path, p)
             p.style = Paint.Style.FILL
@@ -432,20 +450,15 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
             c.drawPath(path, p)
         }
 
-        val digit = digitCur[i]
-        val oldDigit = digitPrev[i]
+        val digit = digitCur[i]; val oldDigit = digitPrev[i]
         val roll = ((t - digitAt[i]) / 0.5f).coerceIn(0f, 1f)
         val sz = h * 0.64f
-        tp.textSize = sz
-        tp.textAlign = Paint.Align.CENTER
-        tp.color = Color.argb(240, 30, 40, 60)
-        val fm = tp.fontMetrics
-        val yOff = -(fm.ascent + fm.descent) / 2f
+        tp.textSize = sz; tp.textAlign = Paint.Align.CENTER; tp.color = Color.argb(240, 30, 40, 60)
+        val fm = tp.fontMetrics; val yOff = -(fm.ascent + fm.descent) / 2f
         if (roll >= 1f) {
             c.drawText(digit.toString(), cx, cy + yOff, tp)
         } else {
-            val e = 1f - (1f - roll).pow(3)
-            val d = sz * 0.9f
+            val e = 1f - (1f - roll).pow(3); val d = sz * 0.9f
             tp.alpha = ((1f - e) * 255).toInt()
             c.drawText(oldDigit.toString(), cx, cy + yOff - e * d, tp)
             tp.alpha = (e * 255).toInt()
@@ -462,14 +475,11 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         return try {
             val bmp = Bitmap.createBitmap(targetPx, targetPx, Bitmap.Config.ARGB_8888)
             val c2 = Canvas(bmp)
-            val iw = d.intrinsicWidth
-            val ih = d.intrinsicHeight
+            val iw = d.intrinsicWidth; val ih = d.intrinsicHeight
             if (iw > 0 && ih > 0) {
                 val scale = min(targetPx.toFloat() / iw, targetPx.toFloat() / ih)
-                val w = (iw * scale).toInt()
-                val h = (ih * scale).toInt()
-                val left = (targetPx - w) / 2
-                val top = (targetPx - h) / 2
+                val w = (iw * scale).toInt(); val h = (ih * scale).toInt()
+                val left = (targetPx - w) / 2; val top = (targetPx - h) / 2
                 d.setBounds(left, top, left + w, top + h)
             } else {
                 d.setBounds(0, 0, targetPx, targetPx)
@@ -480,8 +490,15 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         } catch (_: Throwable) { null }
     }
 
-    private fun drawIcon(c: Canvas, cx: Float, cy: Float, app: AppRepo.App, iconSz: Float = ICON, showLabel: Boolean = true, labelSize: Float = 9f) {
+    private fun drawIcon(c: Canvas, cx: Float, cy: Float, app: AppRepo.App, iconSz: Float = ICON, showLabel: Boolean = true, labelSize: Float = 9f, wobble: Boolean = false, showDelete: Boolean = false) {
         p.alpha = 255; p.color = Color.WHITE; p.isFilterBitmap = true
+        c.save()
+        if (wobble) {
+            c.translate(cx, cy)
+            c.rotate(sin(t * 12f + app.pkg.hashCode()) * 4f)
+            c.translate(-cx, -cy)
+        }
+        
         rect.set(cx - iconSz / 2, cy - iconSz / 2, cx + iconSz / 2, cy + iconSz / 2)
         val bmp = getIconBitmap(app, (iconSz * S).toInt())
         if (bmp != null) {
@@ -491,6 +508,14 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
             val fm = tp.fontMetrics; val yOff = -(fm.ascent + fm.descent) / 2f
             c.drawText(app.name.take(1), cx, cy + yOff, tp)
         }
+        
+        if (showDelete) {
+            p.color = Color.rgb(220, 60, 60)
+            c.drawCircle(cx - iconSz/2 + 2f, cy - iconSz/2 + 2f, 6f, p)
+            tp.color = Color.WHITE; tp.textSize = 8f; tp.textAlign = Paint.Align.CENTER
+            c.drawText("×", cx - iconSz/2 + 2f, cy - iconSz/2 + 3f, tp)
+        }
+        
         if (showLabel) {
             tp.color = Color.WHITE; tp.textSize = labelSize; tp.textAlign = Paint.Align.CENTER
             tp.setShadowLayer(3f, 0f, 1f, Color.argb(200, 0, 0, 0))
@@ -498,6 +523,7 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
             c.drawText(label, cx, cy + iconSz / 2 + labelSize + 1f, tp)
             tp.clearShadowLayer()
         }
+        c.restore()
     }
 
     private fun drawHome(c: Canvas) {
@@ -505,7 +531,8 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         if (a <= 0.01f) return
         c.save()
         c.translate(-page * W, 0f)
-        drawClock(c)
+        
+        if (!isEditing) drawClock(c) // Clock fades out in edit mode to reduce clutter
 
         // Search pill
         rect.set(14f, 38f, W - 14f, 72f)
@@ -514,29 +541,42 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         p.color = Color.argb(80, 255, 255, 255); c.drawRoundRect(rect, 17f, 17f, p)
         p.style = Paint.Style.FILL
         
-        // Search text
         tp.color = Color.argb(220, 255, 255, 255); tp.textSize = 11f; tp.textAlign = Paint.Align.LEFT
         c.drawText("Search apps or the web", 50f, 60f, tp)
 
-        // Settings Gear Icon inside the search pill
-        tp.textAlign = Paint.Align.RIGHT
-        tp.textSize = 15f
+        // Gear icon
+        tp.textAlign = Paint.Align.RIGHT; tp.textSize = 15f
         c.drawText("⚙", W - 24f, 61f, tp)
 
-        val cal = Calendar.getInstance()
-        val days = arrayOf("Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday")
-        val months = arrayOf("January","February","March","April","May","June","July","August","September","October","November","December")
-        val dateStr = "${days[cal.get(Calendar.DAY_OF_WEEK) - 1]}, ${cal.get(Calendar.DAY_OF_MONTH)} ${months[cal.get(Calendar.MONTH)]}"
-        tp.color = Color.WHITE; tp.textSize = 11f; tp.textAlign = Paint.Align.LEFT
-        c.drawText(dateStr, 16f, 96f, tp)
-
-        val n = min(8, allApps.size)
-        for (i in 0 until n) {
-            val col = i % 4; val row = i / 4
-            val cx = (W / 4) * col + W / 8
-            val cy = if (row == 0) homeRow0 else homeRow1
-            drawIcon(c, cx, cy, allApps[i])
+        if (isEditing) {
+            // Done Button
+            rect.set(W - 60f, 85f, W - 14f, 105f)
+            p.color = Color.argb(200, 50, 150, 220); c.drawRoundRect(rect, 10f, 10f, p)
+            tp.color = Color.WHITE; tp.textSize = 11f; tp.textAlign = Paint.Align.CENTER
+            c.drawText("Done", W - 37f, 97f, tp)
+        } else {
+            val cal = Calendar.getInstance()
+            val days = arrayOf("Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday")
+            val months = arrayOf("January","February","March","April","May","June","July","August","September","October","November","December")
+            val dateStr = "${days[cal.get(Calendar.DAY_OF_WEEK) - 1]}, ${cal.get(Calendar.DAY_OF_MONTH)} ${months[cal.get(Calendar.MONTH)]}"
+            tp.color = Color.WHITE; tp.textSize = 11f; tp.textAlign = Paint.Align.LEFT
+            c.drawText(dateStr, 16f, 96f, tp)
         }
+
+        // Home Apps
+        for (i in homeApps.indices) {
+            val app = homeApps[i]
+            val col = i % 4; val row = i / 4
+            var cx = (W / 4) * col + W / 8
+            var cy = if (row == 0) homeRow0 else homeRow1
+            
+            if (isEditing && i == draggedIdx) {
+                cx = dragX; cy = dragY // Follow finger
+            }
+            
+            drawIcon(c, cx, cy, app, wobble = isEditing && i != draggedIdx, showDelete = isEditing)
+        }
+        
         c.restore()
     }
 
@@ -604,7 +644,7 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         val dock = allApps.take(4)
         for (i in dock.indices) {
             val cx = 16f + (W - 32f) / 8f + i * (W - 32f) / 4f
-            drawIcon(c, cx, dockY, dock[i], iconSz = 26f, showLabel = false)
+            drawIcon(c, cx, dockY, dock[i], iconSz = 26f, showLabel = false, wobble = isEditing)
         }
         c.restore()
     }
@@ -644,11 +684,15 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         rect.set(W / 2 - 16f, 8f, W / 2 + 16f, 11f)
         p.color = Color.argb(80, 255, 255, 255); c.drawRoundRect(rect, 2f, 2f, p)
 
+        // Search Bar Outline
         rect.set(14f, 22f, W - 14f, 54f)
         p.color = Color.argb(35, 255, 255, 255); c.drawRoundRect(rect, 16f, 16f, p)
-        tp.color = Color.argb(220, 255, 255, 255); tp.textSize = 11f; tp.textAlign = Paint.Align.LEFT
-        val searchTxt = if (searchQuery.isBlank()) "${filteredApps.size} apps · tap to search" else "Search: $searchQuery"
-        c.drawText(searchTxt, 34f, 42f, tp)
+        
+        // Only draw the text inside if the EditText overlay is NOT showing (avoids double text)
+        if (searchQuery.isBlank()) {
+            tp.color = Color.argb(150, 255, 255, 255); tp.textSize = 11f; tp.textAlign = Paint.Align.LEFT
+            c.drawText("${filteredApps.size} apps · tap to search", 34f, 42f, tp)
+        }
 
         val maxScroll = drMaxScroll()
         val scroll = drawerScroll.coerceIn(0f, maxScroll)
@@ -696,6 +740,23 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
                 spawnSparks(dx, dy)
                 lastY = e.y
                 startedAtTop = drawerScroll < 1f
+                
+                if (!isEditing && page > -0.5f && page < 0.5f) {
+                    // Check if holding an app
+                    for (i in homeApps.indices) {
+                        val col = i % 4; val row = i / 4
+                        val cx = (W / 4) * col + W / 8
+                        val cy = if (row == 0) homeRow0 else homeRow1
+                        if (abs(dx - cx) < 20f && abs(dy - cy) < 22f) {
+                            draggedIdx = i
+                            dragX = cx; dragY = cy
+                            handler.postDelayed(longPressRunnable, 400)
+                            break
+                        }
+                    }
+                    // Also allow long-press on empty space
+                    if (draggedIdx == -1) handler.postDelayed(longPressRunnable, 400)
+                }
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
@@ -703,6 +764,10 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
                 auraX = dx; auraY = dy
                 val moved = hypot((dx - prevX).toDouble(), (dy - prevY).toDouble())
                 if (moved > 1.5) spawnSparks(dx, dy)
+
+                if (isEditing && draggedIdx != -1) {
+                    dragX = dx; dragY = dy
+                }
 
                 val delta = (e.y - lastY) / S
                 if (drawerP > 0.5f) {
@@ -713,26 +778,61 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
 
                 if (!swipeHandled && hypot((e.x - downX).toDouble(), (e.y - downY).toDouble()) > 40.0) {
                     swipeHandled = true
+                    handler.removeCallbacks(longPressRunnable)
                 }
                 lastY = e.y
                 return true
             }
             MotionEvent.ACTION_UP -> {
                 auraDown = false
+                handler.removeCallbacks(longPressRunnable)
+                
                 val dxp = e.x - downX; val dyp = e.y - downY
                 val dist = hypot(dxp.toDouble(), dyp.toDouble())
-                if (dist < 40.0 && SystemClock.uptimeMillis() - downMs < 500) {
-                    handleTap(dx, dy)
-                } else if (abs(dxp) > abs(dyp)) {
-                    val cur = when { page > 0.5f -> 1; page < -0.5f -> -1; else -> 0 }
-                    if (dxp < -50) targetPage = (cur + 1).coerceAtMost(1).toFloat()
-                    else if (dxp > 50) targetPage = (cur - 1).coerceAtLeast(-1).toFloat()
+                
+                if (isEditing) {
+                    if (draggedIdx != -1) {
+                        // Find nearest slot
+                        var closestSlot = -1
+                        var minDist = 999f
+                        for (i in 0 until maxOf(8, homeApps.size)) {
+                            val col = i % 4; val row = i / 4
+                            val cx = (W / 4) * col + W / 8
+                            val cy = if (row == 0) homeRow0 else homeRow1
+                            val d = hypot((dx - cx).toDouble(), (dy - cy).toDouble()).toFloat()
+                            if (d < minDist) { minDist = d; closestSlot = i }
+                        }
+                        if (closestSlot != -1 && closestSlot != draggedIdx) {
+                            // Swap
+                            if (closestSlot >= homeApps.size) {
+                                // dragged to empty space -> move to end
+                                val app = homeApps.removeAt(draggedIdx)
+                                homeApps.add(app)
+                            } else {
+                                val temp = homeApps[draggedIdx]
+                                homeApps[draggedIdx] = homeApps[closestSlot]
+                                homeApps[closestSlot] = temp
+                            }
+                            saveHomeApps()
+                        }
+                        draggedIdx = -1
+                    } else if (dist < 40.0) {
+                        handleTap(dx, dy)
+                    }
                 } else {
-                    if (page > 0.5f) {
-                    } else if (drawerTarget > 0.5f) {
-                        if (dyp > 50 && startedAtTop) drawerTarget = 0f
+                    if (dist < 40.0 && SystemClock.uptimeMillis() - downMs < 500) {
+                        handleTap(dx, dy)
+                    } else if (abs(dxp) > abs(dyp)) {
+                        val cur = when { page > 0.5f -> 1; page < -0.5f -> -1; else -> 0 }
+                        if (dxp < -50) targetPage = (cur + 1).coerceAtMost(1).toFloat()
+                        else if (dxp > 50) targetPage = (cur - 1).coerceAtLeast(-1).toFloat()
                     } else {
-                        if (dyp < -50) { drawerTarget = 1f; drawerScroll = 0f }
+                        if (page > 0.5f) {
+                        } else if (drawerTarget > 0.5f) {
+                            if (dyp > 50 && startedAtTop) drawerTarget = 0f
+                        } else {
+                            if (dyp < -50) { drawerTarget = 1f; drawerScroll = 0f }
+                        }
                     }
                 }
                 return true
@@ -781,17 +881,40 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         }
         
         if (page > -0.5f && page < 0.5f) {
-            // Check Settings Gear icon tap first
+            if (isEditing) {
+                // Check Done button
+                if (x > W - 60f && y > 85f && y < 105f) {
+                    isEditing = false
+                    return
+                }
+                // Check Delete X buttons
+                for (i in homeApps.indices) {
+                    val col = i % 4; val row = i / 4
+                    val cx = (W / 4) * col + W / 8
+                    val cy = if (row == 0) homeRow0 else homeRow1
+                    val delX = cx - ICON/2 + 2f
+                    val delY = cy - ICON/2 + 2f
+                    if (hypot((x - delX).toDouble(), (y - delY).toDouble()) < 12.0) {
+                        homeApps.removeAt(i)
+                        saveHomeApps()
+                        return
+                    }
+                }
+                // Tap empty space to exit Edit Mode
+                isEditing = false
+                return
+            }
+            
             if (x > W - 60f && y > 38f && y < 72f) {
                 onSettingsRequest?.invoke()
                 return
             }
             
-            for (i in 0 until min(8, allApps.size)) {
+            for (i in homeApps.indices) {
                 val col = i % 4; val row = i / 4
                 val cx = (W / 4) * col + W / 8
                 val cy = if (row == 0) homeRow0 else homeRow1
-                if (abs(x - cx) < 20f && abs(y - cy) < 22f) { onLaunch?.invoke(allApps[i].pkg); return }
+                if (abs(x - cx) < 20f && abs(y - cy) < 22f) { onLaunch?.invoke(homeApps[i].pkg); return }
             }
             for (i in 0 until min(4, allApps.size)) {
                 val cx = 16f + (W - 32f) / 8f + i * (W - 32f) / 4f
