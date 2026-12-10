@@ -2,6 +2,7 @@ package com.aura.launcher
 
 import android.appwidget.AppWidgetProviderInfo
 import android.content.Context
+import android.graphics.drawable.Drawable
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -17,17 +18,19 @@ class WidgetAdapter(private val context: Context, private val widgets: List<AppW
     override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
         val view = convertView ?: LayoutInflater.from(context).inflate(R.layout.item_widget, parent, false)
         val widget = widgets[position]
-        val img: ImageView = view.findViewById(R.id.widgetPreview)
-        val txt: TextView = view.findViewById(R.id.widgetName)
+        val img = view.findViewById<ImageView>(R.id.widgetPreview)
+        val txt = view.findViewById<TextView>(R.id.widgetName)
         
-        if (widget.previewImage != null) {
-            img.setImageDrawable(widget.previewImage)
+        // This explicitly extracts the Drawable. If it's null, it falls back to the system gallery icon.
+        val preview: Drawable? = widget.previewImage
+        if (preview != null) {
+            img.setImageDrawable(preview)
         } else {
-            // Use setImageResource for integer resource IDs
+            // Fallback using an Int resource ID
             img.setImageResource(android.R.drawable.ic_menu_gallery)
         }
         
-        txt.text = widget.label
+        txt.text = widget.label ?: "Widget"
         return view
     }
 }
