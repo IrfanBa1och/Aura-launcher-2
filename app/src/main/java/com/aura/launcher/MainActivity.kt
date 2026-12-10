@@ -7,7 +7,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.View
@@ -15,6 +17,7 @@ import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.GridView
 
 class MainActivity : Activity() {
     private lateinit var view: AuraView
@@ -35,8 +38,22 @@ class MainActivity : Activity() {
         view = AuraView(this, prefs)
         view.onLaunch = ::launch
         view.onSettingsRequest = { startActivity(Intent(this, SettingsActivity::class.java)) }
-        
         view.onAddAppRequest = { showAddAppDialog() }
+        
+        // Handle app long press (App Info, Uninstall, etc.)
+        view.onAppLongPress = { app ->
+            val options = arrayOf("App Info", "Uninstall", "Remove from Home")
+            AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(app.name)
+                .setItems(options) { _, which ->
+                    when (which) {
+                        0 -> startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${app.pkg}")))
+                        1 -> startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:${app.pkg}")))
+                        2 -> view.removeAppFromHome(app)
+                    }
+                }
+                .show()
+        }
         
         searchInput = EditText(this).apply {
             background = null
@@ -93,14 +110,20 @@ class MainActivity : Activity() {
         val availableApps = view.getAllApps().filter { app -> !view.getHomeApps().any { it.pkg == app.pkg } }
         if (availableApps.isEmpty()) return
 
-        val names = availableApps.map { it.name }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("Add App to Home")
-            .setItems(names) { _, which ->
-                val app = availableApps[which]
-                view.addAppToHome(app)
-            }
-            .show()
+        val dialogView = layoutInflater.inflate(R.layout.dialog_add_app, null)
+        val grid = dialogView.findViewById<GridView>(R.id.appsGrid)
+        grid.adapter = AppAdapter(this, availableApps)
+
+        val dialog = AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar)
+            .setView(dialogView)
+            .create()
+
+        grid.setOnItemClickListener { _, _, position, _ ->
+            view.addAppToHome(availableApps[position])
+            dialog.dismiss()
+        }
+        
+        dialog.show()
     }
 
     private fun launch(pkg: String) {
