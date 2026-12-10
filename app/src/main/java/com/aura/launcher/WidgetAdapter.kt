@@ -17,13 +17,13 @@ class WidgetAdapter(private val context: Context, private val widgets: List<AppW
     override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
         val view = convertView ?: LayoutInflater.from(context).inflate(R.layout.item_widget, parent, false)
         val widget = widgets[position]
-        val img = view.findViewById<ImageView>(R.id.widgetPreview)
-        val txt = view.findViewById<TextView>(R.id.widgetName)
+        val img: ImageView = view.findViewById(R.id.widgetPreview)
+        val txt: TextView = view.findViewById(R.id.widgetName)
         
         if (widget.previewImage != null) {
             img.setImageDrawable(widget.previewImage)
         } else {
-            img.setImageResource(android.R.drawable.ic_menu_gallery) // Fallback
+            img.setImageDrawable(context.getDrawable(android.R.drawable.ic_menu_gallery))
         }
         
         txt.text = widget.label
