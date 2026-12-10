@@ -7,6 +7,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
 import java.util.Calendar
 import kotlin.math.*
@@ -36,10 +37,12 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
     private var drawerTarget = 0f
     private var drawerScroll = 0f
     private var appsScroll = 0f
+    private var drawerVelocity = 0f
 
     private var allApps: List<AppRepo.App> = emptyList()
     private var homeApps: MutableList<AppRepo.App> = mutableListOf()
     private var dockApps: MutableList<AppRepo.App> = mutableListOf()
+    private var customPages: MutableList<MutableList<AppRepo.App>> = mutableListOf()
     private var filteredApps: List<AppRepo.App> = emptyList()
     private var searchQuery = ""
 
@@ -47,9 +50,10 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
     private var isEditing = false
     private var longPressFired = false
     
-    // 0 = home, 1 = dock
+    // 0 = home, 1 = dock, 2 = custom page
     private var draggedType = -1 
     private var draggedIdx = -1
+    private var draggedPage = -1
     private var dragX = 0f
     private var dragY = 0f
 
@@ -97,6 +101,7 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
     private var swipeHandled = false
     private var lastY = 0f
     private var startedAtTop = false
+    private var velocityTracker: VelocityTracker? = null
 
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -106,7 +111,8 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
     private val rect = RectF()
     private val iconCache = HashMap<String, Bitmap>()
 
-    private val ICON = 26f
+    // Increased Icon Size
+    private val ICON = 32f
     private var homeRow0 = 340f
     private var homeRow1 = 388f
     private var dockY = 442f
@@ -114,11 +120,11 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
     private var dockBoxBot = 466f
 
     private val DR_GRID_TOP = 68f
-    private val DR_ROW_H = 46f
+    private val DR_ROW_H = 56f // Spaced out more for larger icons
     private val DR_BOT_PAD = 20f
     private val DR_COLS = 4
     private val AP_GRID_TOP = 148f
-    private val AP_ROW_H = 46f
+    private val AP_ROW_H = 56f
     private val AP_BOT_PAD = 20f
     private val AP_COLS = 4
 
@@ -163,6 +169,18 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         } else {
             dockApps = savedDock.mapNotNull { pkg -> allApps.find { it.pkg == pkg } }.toMutableList()
         }
+        
+        // Custom Pages
+        customPages.clear()
+        val savedPages = prefs.customPages.split("|").filter { it.isNotBlank() }
+        if (savedPages.isEmpty()) {
+            customPages.add(mutableListOf())
+        } else {
+            for (pageStr in savedPages) {
+                val pks = pageStr.split(",").filter { it.isNotBlank() }
+                customPages.add(pks.mapNotNull { pkg -> allApps.find { it.pkg == pkg } }.toMutableList())
+            }
+        }
     }
     
     private fun saveHomeApps() {
@@ -171,6 +189,10 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
     
     private fun saveDockApps() {
         prefs.dockApps = dockApps.joinToString(",") { it.pkg }
+    }
+    
+    private fun saveCustomPages() {
+        prefs.customPages = customPages.joinToString("|") { page -> page.joinToString(",") { it.pkg } }
     }
 
     fun setSearchQuery(q: String) {
@@ -198,11 +220,13 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         S = w / 240f
         W = 240f
         H = h / S
-        dockY = H - 48f
-        dockBoxTop = H - 72f
-        dockBoxBot = H - 20f
-        homeRow1 = H - 104f
-        homeRow0 = homeRow1 - 48f
+        
+        // Dynamically raise dock to avoid navigation buttons
+        dockY = H - 64f
+        dockBoxTop = H - 88f
+        dockBoxBot = H - 36f
+        homeRow1 = H - 120f
+        homeRow0 = homeRow1 - 56f
         iconCache.clear()
     }
 
@@ -224,7 +248,7 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         canvas.scale(S, S)
         drawScene(canvas)
         drawQuick(canvas)
-        drawAppsPage(canvas)
+        drawCustomPages(canvas)
         drawHome(canvas)
         drawDock(canvas)
         drawDrawer(canvas)
@@ -237,6 +261,14 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         page += (targetPage - page) * min(1f, dt * 12f)
         drawerP += (drawerTarget - drawerP) * min(1f, dt * 14f)
         
+        // Fling logic for drawer
+        if (abs(drawerVelocity) > 1f) {
+            drawerScroll += drawerVelocity * dt
+            drawerVelocity *= 0.95f // Friction
+            if (drawerScroll < 0) { drawerScroll = 0f; drawerVelocity = 0f }
+            if (drawerScroll > drMaxScroll()) { drawerScroll = drMaxScroll(); drawerVelocity = 0f }
+        }
+
         val isRaining = weatherCode in 51..67 || weatherCode in 80..82
         if (isRaining) clockDirt = max(0f, clockDirt - dt * 0.02f) 
         else clockDirt = min(1f, clockDirt + (dt / 5400f) * (1f + (windSpeed / 10f)))
@@ -527,7 +559,7 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         } catch (_: Throwable) { null }
     }
 
-    private fun drawIcon(c: Canvas, cx: Float, cy: Float, app: AppRepo.App, iconSz: Float = ICON, showLabel: Boolean = true, labelSize: Float = 9f, wobblePhase: Float = 0f, showDelete: Boolean = false) {
+    private fun drawIcon(c: Canvas, cx: Float, cy: Float, app: AppRepo.App, iconSz: Float = ICON, showLabel: Boolean = true, labelSize: Float = 10f, wobblePhase: Float = 0f, showDelete: Boolean = false) {
         p.alpha = 255; p.color = Color.WHITE; p.isFilterBitmap = true
         c.save()
         if (wobblePhase > 0f) {
@@ -559,7 +591,7 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
             tp.color = Color.WHITE; tp.textSize = labelSize; tp.textAlign = Paint.Align.CENTER
             tp.setShadowLayer(3f, 0f, 1f, Color.argb(200, 0, 0, 0))
             val label = if (app.name.length > 11) app.name.take(10) + "…" else app.name
-            c.drawText(label, cx, cy + iconSz / 2 + labelSize + 1f, tp)
+            c.drawText(label, cx, cy + iconSz / 2 + labelSize + 2f, tp)
             tp.clearShadowLayer()
         }
         c.restore()
@@ -588,18 +620,15 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         c.drawText("⚙", W - 24f, 61f, tp)
 
         if (isEditing) {
-            // Done Button
             rect.set(W - 60f, 85f, W - 14f, 105f)
             p.color = Color.argb(200, 50, 150, 220); c.drawRoundRect(rect, 10f, 10f, p)
             tp.color = Color.WHITE; tp.textSize = 11f; tp.textAlign = Paint.Align.CENTER
             c.drawText("Done", W - 37f, 97f, tp)
             
-            // Add App Button
             rect.set(W - 130f, 85f, W - 68f, 105f)
             p.color = Color.argb(200, 50, 200, 100); c.drawRoundRect(rect, 10f, 10f, p)
             c.drawText("+ App", W - 99f, 97f, tp)
             
-            // Add Widget Button
             rect.set(W - 200f, 85f, W - 138f, 105f)
             p.color = Color.argb(200, 220, 130, 50); c.drawRoundRect(rect, 10f, 10f, p)
             c.drawText("+ Widget", W - 169f, 97f, tp)
@@ -654,60 +683,83 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         c.save()
         c.translate(-(page + 1f) * W, 0f)
 
-        tp.color = Color.WHITE; tp.textSize = 17f; tp.textAlign = Paint.Align.LEFT; tp.isFakeBoldText = true
-        c.drawText("Quick access", 24f, 100f, tp)
+        tp.color = Color.WHITE; tp.textSize = 20f; tp.textAlign = Paint.Align.LEFT; tp.isFakeBoldText = true
+        c.drawText("Quick access", 24f, 60f, tp)
         tp.isFakeBoldText = false
-        tp.color = Color.argb(180, 255, 255, 255); tp.textSize = 11f
-        c.drawText("Your most-used apps", 24f, 120f, tp)
-        for (i in 0 until min(5, allApps.size)) {
-            val y = 142f + i * 52f
-            rect.set(14f, y, W - 14f, y + 44f)
-            p.color = Color.argb(35, 255, 255, 255); c.drawRoundRect(rect, 22f, 22f, p)
-            p.style = Paint.Style.STROKE; p.strokeWidth = 1f; p.color = Color.argb(55, 255, 255, 255)
-            c.drawRoundRect(rect, 22f, 22f, p); p.style = Paint.Style.FILL
-            drawIcon(c, 40f, y + 22f, allApps[i], iconSz = 26f, showLabel = false)
-            tp.color = Color.WHITE; tp.textSize = 13f; tp.textAlign = Paint.Align.LEFT
-            c.drawText(allApps[i].name, 64f, y + 27f, tp)
+
+        // 2x3 Grid of Top Apps
+        val topApps = allApps.take(6)
+        val gridCols = 2
+        val cellW = (W - 48f) / gridCols
+        val cellH = 88f
+        
+        for (i in topApps.indices) {
+            val col = i % gridCols; val row = i / gridCols
+            val cx = 24f + col * cellW + cellW / 2f
+            val cy = 90f + row * cellH + cellH / 2f
+            
+            // Glass Card
+            rect.set(cx - cellW/2 + 8f, cy - cellH/2 + 8f, cx + cellW/2 - 8f, cy + cellH/2 - 8f)
+            p.color = Color.argb(40, 255, 255, 255); c.drawRoundRect(rect, 20f, 20f, p)
+            p.style = Paint.Style.STROKE; p.strokeWidth = 1f; p.color = Color.argb(70, 255, 255, 255)
+            c.drawRoundRect(rect, 20f, 20f, p); p.style = Paint.Style.FILL
+            
+            drawIcon(c, cx, cy - 6f, topApps[i], iconSz = 42f, showLabel = false)
+            tp.color = Color.WHITE; tp.textSize = 13f; tp.textAlign = Paint.Align.CENTER
+            c.drawText(topApps[i].name, cx, cy + 28f, tp)
         }
+
+        // Recent Row
+        tp.color = Color.WHITE; tp.textSize = 14f; tp.textAlign = Paint.Align.LEFT; tp.isFakeBoldText = true
+        c.drawText("Recent", 24f, 380f, tp)
+        tp.isFakeBoldText = false
+
+        val recents = allApps.drop(6).take(4)
+        for (i in recents.indices) {
+            val cx = 24f + i * ((W - 48f) / 4f) + ((W - 48f) / 8f)
+            val cy = 420f
+            drawIcon(c, cx, cy, recents[i], iconSz = 48f, showLabel = false)
+        }
+
         c.restore()
     }
 
-    private fun drawAppsPage(c: Canvas) {
+    private fun drawCustomPages(c: Canvas) {
         if (page <= 0f) return
-        val a = min(1f, page)
-        if (a <= 0.01f) return
-        c.save()
-        c.translate(-(page - 1f) * W, 0f)
-
-        tp.color = Color.WHITE; tp.textSize = 17f; tp.textAlign = Paint.Align.LEFT; tp.isFakeBoldText = true
-        c.drawText("All apps", 24f, 100f, tp)
-        tp.isFakeBoldText = false
-        tp.color = Color.argb(180, 255, 255, 255); tp.textSize = 11f
-        c.drawText("${filteredApps.size} apps installed", 24f, 120f, tp)
-
-        val maxScroll = apMaxScroll()
-        val scroll = appsScroll.coerceIn(0f, maxScroll)
-
-        val rows = (filteredApps.size + AP_COLS - 1) / AP_COLS
-        for (i in 0 until rows) {
-            for (col in 0 until AP_COLS) {
-                val idx = i * AP_COLS + col
-                if (idx >= filteredApps.size) break
-                val cx = (W / AP_COLS) * col + W / (AP_COLS * 2)
-                val cy = AP_GRID_TOP + i * AP_ROW_H - scroll
-                if (cy < -AP_ROW_H || cy > H + AP_ROW_H) continue
-                drawIcon(c, cx, cy, filteredApps[idx])
+        
+        for (i in customPages.indices) {
+            val pos = -(i + 1) + page
+            if (abs(pos) >= 1f) continue
+            
+            c.save()
+            c.translate(-pos * W, 0f)
+            
+            tp.color = Color.WHITE; tp.textSize = 17f; tp.textAlign = Paint.Align.LEFT; tp.isFakeBoldText = true
+            c.drawText("Page ${i + 1}", 24f, 100f, tp)
+            tp.isFakeBoldText = false
+            
+            val apps = customPages[i]
+            if (apps.isEmpty()) {
+                tp.color = Color.argb(150, 255, 255, 255); tp.textSize = 14f; tp.textAlign = Paint.Align.CENTER
+                c.drawText("Empty. Long press home to add apps.", W/2, H/2, tp)
+            } else {
+                val cols = prefs.gridSize
+                for (j in apps.indices) {
+                    val col = j % cols; val row = j / cols
+                    val cx = (W / cols) * col + W / (cols * 2)
+                    val cy = 140f + row * 56f
+                    drawIcon(c, cx, cy, apps[j])
+                }
             }
+            c.restore()
         }
-        if (maxScroll > 1f) drawScrollbar(c, AP_GRID_TOP, H - AP_BOT_PAD, maxScroll, scroll)
-        c.restore()
     }
 
     private fun drawDock(c: Canvas) {
         if (page > 0.5f) return
         c.save()
         rect.set(16f, dockBoxTop, W - 16f, dockBoxBot)
-        p.color = Color.argb(45, 255, 255, 255); c.drawRoundRect(rect, 24f, 24f, p)
+        p.color = Color.argb(45, 255, 255, 255); c.drawRoundRect(rect, 30f, 30f, p)
         
         val dockCount = prefs.dockSize
         for (i in 0 until min(dockCount, dockApps.size)) {
@@ -720,7 +772,7 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
             }
             
             val wobble = if (isEditing && !(draggedType == 1 && i == draggedIdx)) (i * 1.5f + 2f) else 0f
-            drawIcon(c, cx, cy, app, iconSz = 26f, showLabel = false, wobblePhase = wobble)
+            drawIcon(c, cx, cy, app, iconSz = 32f, showLabel = false, wobblePhase = wobble)
         }
         c.restore()
     }
@@ -728,10 +780,6 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
     private fun drMaxScroll(): Float {
         val rows = (filteredApps.size + DR_COLS - 1) / DR_COLS
         return max(0f, (rows * DR_ROW_H) - (H - DR_GRID_TOP - DR_BOT_PAD))
-    }
-    private fun apMaxScroll(): Float {
-        val rows = (filteredApps.size + AP_COLS - 1) / AP_COLS
-        return max(0f, (rows * AP_ROW_H) - (H - AP_GRID_TOP - AP_BOT_PAD))
     }
 
     private fun drawScrollbar(c: Canvas, top: Float, bottom: Float, maxScroll: Float, scroll: Float) {
@@ -757,20 +805,12 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         path.addRoundRect(0f, 0f, W, H + 4f, floatArrayOf(22f, 22f, 22f, 22f, 0f, 0f, 0f, 0f), Path.Direction.CW)
         c.drawPath(path, p)
 
-        rect.set(W / 2 - 16f, 8f, W / 2 + 16f, 11f)
-        p.color = Color.argb(80, 255, 255, 255); c.drawRoundRect(rect, 2f, 2f, p)
-
-        rect.set(14f, 22f, W - 14f, 54f)
-        p.color = Color.argb(35, 255, 255, 255); c.drawRoundRect(rect, 16f, 16f, p)
-        
-        if (searchQuery.isBlank() && !isSearching) {
-            tp.color = Color.argb(150, 255, 255, 255); tp.textSize = 11f; tp.textAlign = Paint.Align.LEFT
-            c.drawText("${filteredApps.size} apps · tap to search", 34f, 42f, tp)
-        }
-
         val maxScroll = drMaxScroll()
         val scroll = drawerScroll.coerceIn(0f, maxScroll)
 
+        // Draw apps (Clipped so they don't overlap search bar)
+        c.save()
+        c.clipRect(0f, DR_GRID_TOP, W, H)
         val rows = (filteredApps.size + DR_COLS - 1) / DR_COLS
         for (i in 0 until rows) {
             for (col in 0 until DR_COLS) {
@@ -781,6 +821,24 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
                 if (cy < -DR_ROW_H || cy > H + DR_ROW_H) continue
                 drawIcon(c, cx, cy, filteredApps[idx])
             }
+        }
+        c.restore()
+
+        // Draw Search Bar Background on top
+        rect.set(14f, 22f, W - 14f, 54f)
+        p.color = Color.argb(35, 255, 255, 255); c.drawRoundRect(rect, 16f, 16f, p)
+        p.color = Color.rgb(8, 12, 24) // Solid back to hide scrolling apps
+        c.drawRoundRect(0f, 0f, W, DR_GRID_TOP, p)
+        
+        rect.set(W / 2 - 16f, 8f, W / 2 + 16f, 11f)
+        p.color = Color.argb(80, 255, 255, 255); c.drawRoundRect(rect, 2f, 2f, p)
+
+        rect.set(14f, 22f, W - 14f, 54f)
+        p.color = Color.argb(35, 255, 255, 255); c.drawRoundRect(rect, 16f, 16f, p)
+        
+        if (searchQuery.isBlank() && !isSearching) {
+            tp.color = Color.argb(150, 255, 255, 255); tp.textSize = 11f; tp.textAlign = Paint.Align.LEFT
+            c.drawText("${filteredApps.size} apps · tap to search", 34f, 42f, tp)
         }
 
         if (maxScroll > 1f) drawScrollbar(c, DR_GRID_TOP, H - DR_BOT_PAD, maxScroll, scroll)
@@ -824,6 +882,9 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (velocityTracker == null) velocityTracker = VelocityTracker.obtain()
+        velocityTracker?.addMovement(e)
+
         val dx = e.x / S; val dy = e.y / S
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -836,9 +897,9 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
                 spawnSparks(dx, dy)
                 lastY = e.y
                 startedAtTop = drawerScroll < 1f
+                drawerVelocity = 0f
                 
                 if (isEditing) {
-                    // 1. Check Delete X buttons first to prevent drag intercept
                     val cols = prefs.gridSize
                     for (i in homeApps.indices) {
                         val col = i % cols; val row = i / cols
@@ -854,7 +915,6 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
                         }
                     }
                     
-                    // 2. Check app dragging
                     for (i in homeApps.indices) {
                         val col = i % cols; val row = i / cols
                         if (row > 1) continue
@@ -879,8 +939,7 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
                         }
                     }
                 } else {
-                    // Trigger long press delay
-                    handler.postDelayed(longPressRunnable, 400)
+                    handler.postDelayed(longPressRunnable, 450) // Increased to prevent accidental triggers
                 }
                 return true
             }
@@ -914,6 +973,15 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
                 auraDown = false
                 handler.removeCallbacks(longPressRunnable)
                 
+                // Calculate fling velocity
+                velocityTracker?.computeCurrentVelocity(1000)
+                val vy = velocityTracker?.yVelocity ?: 0f
+                if (drawerP > 0.5f && abs(vy) > 100) {
+                    drawerVelocity = -vy / S
+                }
+                velocityTracker?.recycle()
+                velocityTracker = null
+
                 val dxp = e.x - downX; val dyp = e.y - downY
                 val dist = hypot(dxp.toDouble(), dyp.toDouble())
                 
@@ -926,7 +994,6 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
                 
                 if (draggedIdx != -1) {
                     if (isEditing) {
-                        // Check drop on Home
                         var closestHomeSlot = -1
                         var minHomeDist = 999f
                         val cols = prefs.gridSize
@@ -939,7 +1006,6 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
                             if (d < minHomeDist) { minHomeDist = d; closestHomeSlot = i }
                         }
                         
-                        // Check drop on Dock
                         var closestDockSlot = -1
                         var minDockDist = 999f
                         val dockCount = prefs.dockSize
@@ -950,12 +1016,10 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
                         }
                         
                         if (closestDockSlot != -1 && minDockDist < 40f) {
-                            // Dropped on dock
                             val app = if (draggedType == 0) homeApps.removeAt(draggedIdx) else dockApps.removeAt(draggedIdx)
                             if (closestDockSlot < dockApps.size) dockApps.add(closestDockSlot, app) else dockApps.add(app)
                             saveHomeApps(); saveDockApps()
                         } else if (closestHomeSlot != -1 && minHomeDist < 40f) {
-                            // Dropped on home
                             val app = if (draggedType == 0) homeApps.removeAt(draggedIdx) else dockApps.removeAt(draggedIdx)
                             if (closestHomeSlot < homeApps.size) homeApps.add(closestHomeSlot, app) else homeApps.add(app)
                             saveHomeApps(); saveDockApps()
@@ -973,8 +1037,11 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
                         handleTap(dx, dy)
                     } else if (abs(dxp) > abs(dyp)) {
                         val cur = when { page > 0.5f -> 1; page < -0.5f -> -1; else -> 0 }
-                        if (dxp < -50) targetPage = (cur + 1).coerceAtMost(1).toFloat()
-                        else if (dxp > 50) targetPage = (cur - 1).coerceAtLeast(-1).toFloat()
+                        if (dxp < -50) {
+                            if (cur < customPages.size) targetPage = (cur + 1).toFloat()
+                        } else if (dxp > 50) {
+                            if (cur > -1) targetPage = (cur - 1).toFloat()
+                        }
                     } else {
                         if (page > 0.5f) {
                         } else if (drawerTarget > 0.5f) {
@@ -1009,21 +1076,22 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
                     if (idx >= filteredApps.size) break
                     val cx = (W / DR_COLS) * col + W / (DR_COLS * 2)
                     val cy = DR_GRID_TOP + i * DR_ROW_H - scroll
-                    if (abs(x - cx) < 20f && abs(y - cy) < 22f) { onLaunch?.invoke(filteredApps[idx].pkg); return }
+                    if (abs(x - cx) < 22f && abs(y - cy) < 26f) { onLaunch?.invoke(filteredApps[idx].pkg); return }
                 }
             }
             return
         }
+        
         if (page > 0.5f) {
-            val scroll = appsScroll.coerceIn(0f, apMaxScroll())
-            val rows = (filteredApps.size + AP_COLS - 1) / AP_COLS
-            for (i in 0 until rows) {
-                for (col in 0 until AP_COLS) {
-                    val idx = i * AP_COLS + col
-                    if (idx >= filteredApps.size) break
-                    val cx = (W / AP_COLS) * col + W / (AP_COLS * 2)
-                    val cy = AP_GRID_TOP + i * AP_ROW_H - scroll
-                    if (abs(x - cx) < 20f && abs(y - cy) < 22f) { onLaunch?.invoke(filteredApps[idx].pkg); return }
+            val pageIdx = page.toInt() - 1
+            if (pageIdx in customPages.indices) {
+                val apps = customPages[pageIdx]
+                val cols = prefs.gridSize
+                for (i in apps.indices) {
+                    val col = i % cols; val row = i / cols
+                    val cx = (W / cols) * col + W / (cols * 2)
+                    val cy = 140f + row * 56f
+                    if (abs(x - cx) < 22f && abs(y - cy) < 26f) { onLaunch?.invoke(apps[i].pkg); return }
                 }
             }
             return
@@ -1038,7 +1106,6 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
                 return
             }
             
-            // Search bar tap
             if (y > 38f && y < 72f) {
                 if (x > W - 60f) {
                     onSettingsRequest?.invoke()
@@ -1054,20 +1121,36 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
                 if (row > 1) continue
                 val cx = (W / cols) * col + W / (cols * 2)
                 val cy = if (row == 0) homeRow0 else homeRow1
-                if (abs(x - cx) < 20f && abs(y - cy) < 22f) { onLaunch?.invoke(homeApps[i].pkg); return }
+                if (abs(x - cx) < 22f && abs(y - cy) < 26f) { onLaunch?.invoke(homeApps[i].pkg); return }
             }
             
             val dockCount = prefs.dockSize
             for (i in 0 until min(dockCount, dockApps.size)) {
                 val cx = 16f + (W - 32f) / (dockCount * 2) + i * (W - 32f) / dockCount
-                if (abs(x - cx) < 20f && abs(y - dockY) < 20f) { onLaunch?.invoke(dockApps[i].pkg); return }
+                if (abs(x - cx) < 22f && abs(y - dockY) < 24f) { onLaunch?.invoke(dockApps[i].pkg); return }
             }
         }
         
         if (page < -0.5f && page > -1.5f) {
-            for (i in 0 until min(5, allApps.size)) {
-                val yy = 142f + i * 52f
-                if (y > yy && y < yy + 44f) { onLaunch?.invoke(allApps[i].pkg); return }
+            val topApps = allApps.take(6)
+            val gridCols = 2
+            val cellW = (W - 48f) / gridCols
+            val cellH = 88f
+            
+            for (i in topApps.indices) {
+                val col = i % gridCols; val row = i / gridCols
+                val cx = 24f + col * cellW + cellW / 2f
+                val cy = 90f + row * cellH + cellH / 2f
+                if (abs(x - cx) < cellW/2 - 8f && abs(y - cy) < cellH/2 - 8f) {
+                    onLaunch?.invoke(topApps[i].pkg); return
+                }
+            }
+            
+            val recents = allApps.drop(6).take(4)
+            for (i in recents.indices) {
+                val cx = 24f + i * ((W - 48f) / 4f) + ((W - 48f) / 8f)
+                val cy = 420f
+                if (abs(x - cx) < 28f && abs(y - cy) < 28f) { onLaunch?.invoke(recents[i].pkg); return }
             }
         }
     }
