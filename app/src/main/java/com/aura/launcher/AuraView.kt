@@ -17,6 +17,7 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
     var onSettingsRequest: (() -> Unit)? = null
     var onSearchRequest: (() -> Unit)? = null
     var onAddAppRequest: (() -> Unit)? = null
+    var onAppLongPress: ((AppRepo.App) -> Unit)? = null
 
     var isSearching = false
 
@@ -37,18 +38,33 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
 
     private var allApps: List<AppRepo.App> = emptyList()
     private var homeApps: MutableList<AppRepo.App> = mutableListOf()
+    private var dockApps: MutableList<AppRepo.App> = mutableListOf()
     private var filteredApps: List<AppRepo.App> = emptyList()
     private var searchQuery = ""
 
-    // Edit Mode
+    // Edit Mode & Drag
     private var isEditing = false
+    private var longPressFired = false
+    
+    // 0 = home, 1 = dock
+    private var draggedType = -1 
     private var draggedIdx = -1
     private var dragX = 0f
     private var dragY = 0f
+
     private val handler = Handler(Looper.getMainLooper())
     private val longPressRunnable = Runnable { 
-        isEditing = true
-        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        if (isEditing) return@Runnable
+        
+        val appAtTouch = findAppAt(downX / S, downY / S)
+        if (appAtTouch != null) {
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            onAppLongPress?.invoke(appAtTouch)
+        } else {
+            isEditing = true
+            longPressFired = true
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        }
     }
 
     // Weather & Environment
@@ -112,7 +128,7 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
 
     fun setApps(list: List<AppRepo.App>) { 
         allApps = list
-        rebuildHomeApps()
+        rebuildLists()
         setSearchQuery(searchQuery)
         iconCache.clear() 
     }
@@ -121,23 +137,39 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
     fun getHomeApps() = homeApps
     
     fun addAppToHome(app: AppRepo.App) {
-        if (!homeApps.contains(app)) {
+        if (!homeApps.contains(app) && homeApps.size < prefs.gridSize * 2) {
             homeApps.add(app)
             saveHomeApps()
         }
     }
     
-    private fun rebuildHomeApps() {
-        val savedPkgs = prefs.homeApps.split(",").filter { it.isNotBlank() }
-        if (savedPkgs.isEmpty()) {
+    fun removeAppFromHome(app: AppRepo.App) {
+        homeApps.remove(app)
+        saveHomeApps()
+    }
+    
+    private fun rebuildLists() {
+        val savedHome = prefs.homeApps.split(",").filter { it.isNotBlank() }
+        if (savedHome.isEmpty()) {
             homeApps = allApps.take(prefs.gridSize * 2).toMutableList()
         } else {
-            homeApps = savedPkgs.mapNotNull { pkg -> allApps.find { it.pkg == pkg } }.toMutableList()
+            homeApps = savedHome.mapNotNull { pkg -> allApps.find { it.pkg == pkg } }.toMutableList()
+        }
+        
+        val savedDock = prefs.dockApps.split(",").filter { it.isNotBlank() }
+        if (savedDock.isEmpty()) {
+            dockApps = allApps.takeLast(prefs.dockSize).toMutableList() // Default to last N apps
+        } else {
+            dockApps = savedDock.mapNotNull { pkg -> allApps.find { it.pkg == pkg } }.toMutableList()
         }
     }
     
     private fun saveHomeApps() {
         prefs.homeApps = homeApps.joinToString(",") { it.pkg }
+    }
+    
+    private fun saveDockApps() {
+        prefs.dockApps = dockApps.joinToString(",") { it.pkg }
     }
 
     fun setSearchQuery(q: String) {
@@ -471,9 +503,10 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         }
     }
 
+    // --- FIXED LAG: Cached by package name, not string concatenation ---
     private fun getIconBitmap(app: AppRepo.App, targetPx: Int): Bitmap? {
         if (targetPx <= 0) return null
-        val key = "${app.pkg}@$targetPx"
+        val key = app.pkg
         iconCache[key]?.let { return it }
         val d = app.icon ?: return null
         return try {
@@ -494,12 +527,14 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         } catch (_: Throwable) { null }
     }
 
-    private fun drawIcon(c: Canvas, cx: Float, cy: Float, app: AppRepo.App, iconSz: Float = ICON, showLabel: Boolean = true, labelSize: Float = 9f, wobbleAngle: Float = 0f, showDelete: Boolean = false) {
+    private fun drawIcon(c: Canvas, cx: Float, cy: Float, app: AppRepo.App, iconSz: Float = ICON, showLabel: Boolean = true, labelSize: Float = 9f, wobblePhase: Float = 0f, showDelete: Boolean = false) {
         p.alpha = 255; p.color = Color.WHITE; p.isFilterBitmap = true
         c.save()
-        if (wobbleAngle != 0f) {
+        if (wobblePhase > 0f) {
+            // Smoother sine wave animation
+            val angle = sin(t * 12f + wobblePhase) * 3f
             c.translate(cx, cy)
-            c.rotate(wobbleAngle)
+            c.rotate(angle)
             c.translate(-cx, -cy)
         }
         
@@ -514,10 +549,12 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         }
         
         if (showDelete) {
-            p.color = Color.rgb(220, 60, 60)
-            c.drawCircle(cx - iconSz/2 + 2f, cy - iconSz/2 + 2f, 6f, p)
-            tp.color = Color.WHITE; tp.textSize = 8f; tp.textAlign = Paint.Align.CENTER
-            c.drawText("×", cx - iconSz/2 + 2f, cy - iconSz/2 + 3f, tp)
+            // Make hitbox a bit bigger visually
+            p.color = Color.rgb(230, 60, 60)
+            c.drawCircle(cx - iconSz/2 + 4f, cy - iconSz/2 + 4f, 8f, p)
+            tp.color = Color.WHITE; tp.textSize = 10f; tp.textAlign = Paint.Align.CENTER; tp.isFakeBoldText = true
+            c.drawText("×", cx - iconSz/2 + 4f, cy - iconSz/2 + 5f, tp)
+            tp.isFakeBoldText = false
         }
         
         if (showLabel) {
@@ -574,7 +611,6 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
 
         val cols = prefs.gridSize
         
-        // Draw Placeholders in Edit Mode
         if (isEditing) {
             p.color = Color.argb(30, 255, 255, 255)
             p.style = Paint.Style.STROKE; p.strokeWidth = 1f; p.setPathEffect(DashPathEffect(floatArrayOf(5f, 5f), 0f))
@@ -592,17 +628,17 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         for (i in homeApps.indices) {
             val app = homeApps[i]
             val col = i % cols; val row = i / cols
-            if (row > 1) break // Only 2 rows on home screen for now
+            if (row > 1) break
             
             var cx = (W / cols) * col + W / (cols * 2)
             var cy = if (row == 0) homeRow0 else homeRow1
             
-            if (isEditing && i == draggedIdx) {
+            if (isEditing && draggedType == 0 && i == draggedIdx) {
                 cx = dragX; cy = dragY
             }
             
-            val wobble = if (isEditing && i != draggedIdx) sin(t * 10f + i * 0.5f) * 4f else 0f
-            drawIcon(c, cx, cy, app, wobbleAngle = wobble, showDelete = isEditing)
+            val wobble = if (isEditing && !(draggedType == 0 && i == draggedIdx)) (i * 1.5f) else 0f
+            drawIcon(c, cx, cy, app, wobblePhase = wobble, showDelete = isEditing)
         }
         
         c.restore()
@@ -671,11 +707,17 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         p.color = Color.argb(45, 255, 255, 255); c.drawRoundRect(rect, 24f, 24f, p)
         
         val dockCount = prefs.dockSize
-        val dock = allApps.take(dockCount)
-        for (i in dock.indices) {
+        for (i in 0 until min(dockCount, dockApps.size)) {
+            val app = dockApps[i]
             val cx = 16f + (W - 32f) / (dockCount * 2) + i * (W - 32f) / dockCount
-            val wobble = if (isEditing) sin(t * 10f + i * 0.5f) * 4f else 0f
-            drawIcon(c, cx, dockY, dock[i], iconSz = 26f, showLabel = false, wobbleAngle = wobble)
+            var cy = dockY
+            
+            if (isEditing && draggedType == 1 && i == draggedIdx) {
+                cy = dragY
+            }
+            
+            val wobble = if (isEditing && !(draggedType == 1 && i == draggedIdx)) (i * 1.5f + 2f) else 0f
+            drawIcon(c, cx, cy, app, iconSz = 26f, showLabel = false, wobblePhase = wobble)
         }
         c.restore()
     }
@@ -718,7 +760,6 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         rect.set(14f, 22f, W - 14f, 54f)
         p.color = Color.argb(35, 255, 255, 255); c.drawRoundRect(rect, 16f, 16f, p)
         
-        // Hide the placeholder text if search is active (prevents visual glitch)
         if (searchQuery.isBlank() && !isSearching) {
             tp.color = Color.argb(150, 255, 255, 255); tp.textSize = 11f; tp.textAlign = Paint.Align.LEFT
             c.drawText("${filteredApps.size} apps · tap to search", 34f, 42f, tp)
@@ -760,31 +801,83 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         }
     }
 
+    private fun findAppAt(x: Float, y: Float): AppRepo.App? {
+        if (page > -0.5f && page < 0.5f) {
+            val cols = prefs.gridSize
+            for (i in homeApps.indices) {
+                val col = i % cols; val row = i / cols
+                if (row > 1) continue
+                val cx = (W / cols) * col + W / (cols * 2)
+                val cy = if (row == 0) homeRow0 else homeRow1
+                if (abs(x - cx) < 20f && abs(y - cy) < 22f) return homeApps[i]
+            }
+            val dockCount = prefs.dockSize
+            for (i in 0 until min(dockCount, dockApps.size)) {
+                val cx = 16f + (W - 32f) / (dockCount * 2) + i * (W - 32f) / dockCount
+                if (abs(x - cx) < 20f && abs(y - dockY) < 20f) return dockApps[i]
+            }
+        }
+        return null
+    }
+
     override fun onTouchEvent(e: MotionEvent): Boolean {
         val dx = e.x / S; val dy = e.y / S
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = e.x; downY = e.y; downMs = SystemClock.uptimeMillis()
                 swipeHandled = false
+                longPressFired = false
+                draggedIdx = -1
+                draggedType = -1
                 auraX = dx; auraY = dy; auraDown = true
                 spawnSparks(dx, dy)
                 lastY = e.y
                 startedAtTop = drawerScroll < 1f
                 
-                if (page > -0.5f && page < 0.5f) {
+                if (isEditing) {
+                    // 1. Check Delete X buttons first to prevent drag intercept
                     val cols = prefs.gridSize
                     for (i in homeApps.indices) {
                         val col = i % cols; val row = i / cols
                         if (row > 1) continue
                         val cx = (W / cols) * col + W / (cols * 2)
                         val cy = if (row == 0) homeRow0 else homeRow1
+                        val delX = cx - ICON/2 + 4f
+                        val delY = cy - ICON/2 + 4f
+                        if (hypot((dx - delX).toDouble(), (dy - delY).toDouble()) < 14.0) {
+                            homeApps.removeAt(i)
+                            saveHomeApps()
+                            return true
+                        }
+                    }
+                    
+                    // 2. Check app dragging
+                    for (i in homeApps.indices) {
+                        val col = i % cols; val row = i / cols
+                        if (row > 1) continue
+                        val cx = (W / cols) * col + W / (cols * 2)
+                        val cy = if (row == 0) homeRow0 else homeRow1
                         if (abs(dx - cx) < 20f && abs(dy - cy) < 22f) {
-                            draggedIdx = i
+                            draggedType = 0; draggedIdx = i
                             dragX = dx; dragY = dy
-                            if (!isEditing) handler.postDelayed(longPressRunnable, 300)
                             break
                         }
                     }
+                    
+                    if (draggedIdx == -1) {
+                        val dockCount = prefs.dockSize
+                        for (i in 0 until min(dockCount, dockApps.size)) {
+                            val cx = 16f + (W - 32f) / (dockCount * 2) + i * (W - 32f) / dockCount
+                            if (abs(dx - cx) < 20f && abs(dy - dockY) < 20f) {
+                                draggedType = 1; draggedIdx = i
+                                dragX = dx; dragY = dy
+                                break
+                            }
+                        }
+                    }
+                } else {
+                    // Trigger long press delay
+                    handler.postDelayed(longPressRunnable, 400)
                 }
                 return true
             }
@@ -807,8 +900,9 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
 
                 if (!swipeHandled && hypot((e.x - downX).toDouble(), (e.y - downY).toDouble()) > 40.0) {
                     swipeHandled = true
-                    // Cancel long press if they just swipe
-                    if (!isEditing) handler.removeCallbacks(longPressRunnable)
+                    if (!longPressFired) {
+                        handler.removeCallbacks(longPressRunnable)
+                    }
                 }
                 lastY = e.y
                 return true
@@ -820,11 +914,18 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
                 val dxp = e.x - downX; val dyp = e.y - downY
                 val dist = hypot(dxp.toDouble(), dyp.toDouble())
                 
+                if (longPressFired && dist < 20.0) {
+                    longPressFired = false
+                    draggedIdx = -1
+                    draggedType = -1
+                    return true
+                }
+                
                 if (draggedIdx != -1) {
                     if (isEditing) {
-                        // Find drop slot
-                        var closestSlot = -1
-                        var minDist = 999f
+                        // Check drop on Home
+                        var closestHomeSlot = -1
+                        var minHomeDist = 999f
                         val cols = prefs.gridSize
                         for (i in 0 until maxOf(homeApps.size, cols * 2)) {
                             val col = i % cols; val row = i / cols
@@ -832,23 +933,33 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
                             val cx = (W / cols) * col + W / (cols * 2)
                             val cy = if (row == 0) homeRow0 else homeRow1
                             val d = hypot((dx - cx).toDouble(), (dy - cy).toDouble()).toFloat()
-                            if (d < minDist) { minDist = d; closestSlot = i }
+                            if (d < minHomeDist) { minHomeDist = d; closestHomeSlot = i }
                         }
-                        if (closestSlot != -1 && closestSlot != draggedIdx) {
-                            if (closestSlot >= homeApps.size) {
-                                val app = homeApps.removeAt(draggedIdx)
-                                homeApps.add(app)
-                            } else {
-                                val temp = homeApps[draggedIdx]
-                                homeApps[draggedIdx] = homeApps[closestSlot]
-                                homeApps[closestSlot] = temp
-                            }
-                            saveHomeApps()
+                        
+                        // Check drop on Dock
+                        var closestDockSlot = -1
+                        var minDockDist = 999f
+                        val dockCount = prefs.dockSize
+                        for (i in 0 until dockCount) {
+                            val cx = 16f + (W - 32f) / (dockCount * 2) + i * (W - 32f) / dockCount
+                            val d = hypot((dx - cx).toDouble(), (dy - dockY).toDouble()).toFloat()
+                            if (d < minDockDist) { minDockDist = d; closestDockSlot = i }
                         }
-                    } else if (dist < 40.0) {
-                        handleTap(dx, dy)
+                        
+                        if (closestDockSlot != -1 && minDockDist < 40f) {
+                            // Dropped on dock
+                            val app = if (draggedType == 0) homeApps.removeAt(draggedIdx) else dockApps.removeAt(draggedIdx)
+                            if (closestDockSlot < dockApps.size) dockApps.add(closestDockSlot, app) else dockApps.add(app)
+                            saveHomeApps(); saveDockApps()
+                        } else if (closestHomeSlot != -1 && minHomeDist < 40f) {
+                            // Dropped on home
+                            val app = if (draggedType == 0) homeApps.removeAt(draggedIdx) else dockApps.removeAt(draggedIdx)
+                            if (closestHomeSlot < homeApps.size) homeApps.add(closestHomeSlot, app) else homeApps.add(app)
+                            saveHomeApps(); saveDockApps()
+                        }
                     }
                     draggedIdx = -1
+                    draggedType = -1
                     return true
                 }
                 
@@ -917,32 +1028,8 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         
         if (page > -0.5f && page < 0.5f) {
             if (isEditing) {
-                // Check Done button
-                if (x > W - 60f && y > 85f && y < 105f) {
-                    isEditing = false
-                    return
-                }
-                // Check Add App button
-                if (x > W - 130f && x < W - 68f && y > 85f && y < 105f) {
-                    onAddAppRequest?.invoke()
-                    return
-                }
-                // Check Delete X buttons
-                val cols = prefs.gridSize
-                for (i in homeApps.indices) {
-                    val col = i % cols; val row = i / cols
-                    if (row > 1) continue
-                    val cx = (W / cols) * col + W / (cols * 2)
-                    val cy = if (row == 0) homeRow0 else homeRow1
-                    val delX = cx - ICON/2 + 2f
-                    val delY = cy - ICON/2 + 2f
-                    if (hypot((x - delX).toDouble(), (y - delY).toDouble()) < 12.0) {
-                        homeApps.removeAt(i)
-                        saveHomeApps()
-                        return
-                    }
-                }
-                // Tap empty space to exit
+                if (x > W - 60f && y > 85f && y < 105f) { isEditing = false; return }
+                if (x > W - 130f && x < W - 68f && y > 85f && y < 105f) { onAddAppRequest?.invoke(); return }
                 isEditing = false
                 return
             }
@@ -962,9 +1049,9 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
             }
             
             val dockCount = prefs.dockSize
-            for (i in 0 until min(dockCount, allApps.size)) {
+            for (i in 0 until min(dockCount, dockApps.size)) {
                 val cx = 16f + (W - 32f) / (dockCount * 2) + i * (W - 32f) / dockCount
-                if (abs(x - cx) < 20f && abs(y - dockY) < 20f) { onLaunch?.invoke(allApps[i].pkg); return }
+                if (abs(x - cx) < 20f && abs(y - dockY) < 20f) { onLaunch?.invoke(dockApps[i].pkg); return }
             }
         }
         
