@@ -5,7 +5,6 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetManager
-import android.appwidget.AppWidgetProviderInfo
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -39,7 +38,7 @@ class MainActivity : Activity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         
-        // Make status bar fully transparent and edge-to-edge
+        // True Edge-to-Edge transparent bars
         window.setFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
         window.statusBarColor = Color.TRANSPARENT
         window.navigationBarColor = Color.TRANSPARENT
@@ -52,10 +51,7 @@ class MainActivity : Activity() {
         view.onSettingsRequest = { startActivity(Intent(this, SettingsActivity::class.java)) }
         view.onAddAppRequest = { showAddAppDialog() }
         view.onAddWidgetRequest = { pickWidget() }
-        
-        view.onAppLongPress = { app ->
-            showAppOptions(app)
-        }
+        view.onAppLongPress = { app -> showAppOptions(app) }
         
         searchInput = EditText(this).apply {
             background = null
@@ -125,26 +121,6 @@ class MainActivity : Activity() {
         
         appWidgetHost = AppWidgetHost(this, 1024)
         appWidgetHost.startListening()
-        
-        // Restore saved widgets
-        widgetContainer.post {
-            restoreWidgets()
-        }
-    }
-
-    private fun restoreWidgets() {
-        val ids = prefs.widgetIds.split(",").filter { it.isNotBlank() }
-        for (idStr in ids) {
-            try {
-                val appWidgetId = idStr.toInt()
-                val appWidgetManager = AppWidgetManager.getInstance(this)
-                val appWidgetInfo = appWidgetManager.getAppWidgetInfo(appWidgetId)
-                if (appWidgetInfo != null) {
-                    val hostView = appWidgetHost.createView(this, appWidgetId, appWidgetInfo)
-                    addWidgetToContainer(hostView, appWidgetId)
-                }
-            } catch (_: Exception) {}
-        }
     }
 
     private fun showAppOptions(app: AppRepo.App) {
@@ -190,19 +166,15 @@ class MainActivity : Activity() {
             dialog.dismiss()
             val appWidgetId = appWidgetHost.allocateAppWidgetId()
             val provider = widgets[position]
-            
             val intent = Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
             intent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
             intent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, provider.provider)
-            
             try {
                 startActivityForResult(intent, REQUEST_PICK_APPWIDGET)
             } catch (e: Exception) {
-                // If bind intent fails, try to just create it directly
                 createWidgetView(appWidgetId)
             }
         }
-        
         dialog.show()
     }
 
@@ -210,9 +182,7 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (resultCode == RESULT_OK) {
             val appWidgetId = data?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, -1) ?: -1
-            if (appWidgetId != -1) {
-                createWidgetView(appWidgetId)
-            }
+            if (appWidgetId != -1) createWidgetView(appWidgetId)
         }
     }
 
@@ -221,80 +191,24 @@ class MainActivity : Activity() {
         val appWidgetInfo = appWidgetManager.getAppWidgetInfo(appWidgetId)
         if (appWidgetInfo != null) {
             val hostView = appWidgetHost.createView(this, appWidgetId, appWidgetInfo)
-            addWidgetToContainer(hostView, appWidgetId)
-        }
-    }
-
-    private fun addWidgetToContainer(hostView: View, appWidgetId: Int) {
-        val params = FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT)
-        params.topMargin = 200 // Default position
-        params.leftMargin = 40
-        hostView.layoutParams = params
-        
-        // Make it draggable
-        var downX = 0f; var downY = 0f
-        var initialTop = 0; var initialLeft = 0
-        
-        hostView.setOnLongClickListener {
-            hostView.alpha = 0.5f
-            true
-        }
-        
-        hostView.setOnTouchListener { v, event ->
-            when (event.action) {
-                android.view.MotionEvent.ACTION_DOWN -> {
-                    downX = event.rawX
-                    downY = event.rawY
-                    initialTop = params.topMargin
-                    initialLeft = params.leftMargin
-                    false // Let the widget handle normal touches
-                }
-                android.view.MotionEvent.ACTION_MOVE -> {
-                    if (event.pointerCount > 0 && v.isLongClickable && v.alpha == 0.5f) {
-                        val dx = event.rawX - downX
-                        val dy = event.rawY - downY
-                        params.topMargin = (initialTop + dy).toInt()
-                        params.leftMargin = (initialLeft + dx).toInt()
-                        v.layoutParams = params
-                        true // Consume move if dragging
-                    } else false
-                }
-                android.view.MotionEvent.ACTION_UP -> {
-                    if (v.alpha == 0.5f) {
-                        v.alpha = 1f
-                        // Save position to prefs if needed, or just leave it
-                        true
-                    } else false
-                }
-                else -> false
+            val params = FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT)
+            params.topMargin = 200
+            params.leftMargin = 40
+            hostView.layoutParams = params
+            
+            // Simple Long press to remove widget
+            hostView.setOnLongClickListener {
+                AlertDialog.Builder(this)
+                    .setTitle("Remove Widget?")
+                    .setPositiveButton("Yes") { _, _ ->
+                        widgetContainer.removeView(hostView)
+                        appWidgetHost.deleteAppWidgetId(appWidgetId)
+                    }
+                    .setNegativeButton("No", null).show()
+                true
             }
+            widgetContainer.addView(hostView)
         }
-        
-        // Long press to remove
-        hostView.setOnLongClickListener {
-            android.app.AlertDialog.Builder(this)
-                .setTitle("Remove Widget?")
-                .setPositiveButton("Yes") { _, _ ->
-                    widgetContainer.removeView(hostView)
-                    appWidgetHost.deleteAppWidgetId(appWidgetId)
-                    saveWidgets()
-                }
-                .setNegativeButton("No", null)
-                .show()
-            true
-        }
-
-        widgetContainer.addView(hostView)
-        saveWidgets()
-    }
-    
-    private fun saveWidgets() {
-        val ids = mutableListOf<String>()
-        for (i in 0 until widgetContainer.childCount) {
-            // Just save the IDs of active widgets
-            // (In a real app, you'd map child views to their appWidgetId)
-        }
-        // For simplicity, this is a stub. A real implementation would track the IDs accurately.
     }
 
     private fun showAddAppDialog() {
@@ -313,7 +227,6 @@ class MainActivity : Activity() {
             view.addAppToHome(availableApps[position])
             dialog.dismiss()
         }
-        
         dialog.show()
     }
 
