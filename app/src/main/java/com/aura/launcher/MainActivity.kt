@@ -2,6 +2,7 @@ package com.aura.launcher
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
 import android.view.View
 import android.view.WindowManager
@@ -12,7 +13,12 @@ class MainActivity : Activity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        window.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
+        
+        // Allow drawing under the status bar & nav bar, but keep them visible over the app
+        window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
+        
         prefs = Prefs(this)
         view = AuraView(this, prefs)
         view.onLaunch = ::launch
@@ -38,7 +44,6 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         view.handleBack()
-        // Intentionally not calling super — a launcher must never exit on Back.
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
