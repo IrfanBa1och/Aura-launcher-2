@@ -36,7 +36,6 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
     private var drawerP = 0f
     private var drawerTarget = 0f
     private var drawerScroll = 0f
-    private var appsScroll = 0f
     private var drawerVelocity = 0f
 
     private var allApps: List<AppRepo.App> = emptyList()
@@ -824,11 +823,9 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
         }
         c.restore()
 
-        // Draw Search Bar Background on top
-        rect.set(14f, 22f, W - 14f, 54f)
-        p.color = Color.argb(35, 255, 255, 255); c.drawRoundRect(rect, 16f, 16f, p)
-        p.color = Color.rgb(8, 12, 24) // Solid back to hide scrolling apps
-        c.drawRoundRect(0f, 0f, W, DR_GRID_TOP, p)
+        // Draw solid background to block scrolling apps from overlapping the search bar
+        p.color = Color.rgb(8, 12, 24)
+        c.drawRect(0f, 0f, W, DR_GRID_TOP, p)
         
         rect.set(W / 2 - 16f, 8f, W / 2 + 16f, 11f)
         p.color = Color.argb(80, 255, 255, 255); c.drawRoundRect(rect, 2f, 2f, p)
@@ -956,8 +953,6 @@ class AuraView(ctx: Context, private val prefs: Prefs) : View(ctx) {
                 val delta = (e.y - lastY) / S
                 if (drawerP > 0.5f) {
                     drawerScroll = (drawerScroll - delta).coerceIn(0f, drMaxScroll())
-                } else if (page > 0.9f) {
-                    appsScroll = (appsScroll - delta).coerceIn(0f, apMaxScroll())
                 }
 
                 if (!swipeHandled && hypot((e.x - downX).toDouble(), (e.y - downY).toDouble()) > 40.0) {
