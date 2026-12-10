@@ -29,10 +29,6 @@ class Prefs(ctx: Context) {
         get() = sp.getString("customPages", "") ?: ""
         set(v) { sp.edit().putString("customPages", v).apply() }
         
-    var widgetIds: String
-        get() = sp.getString("widgetIds", "") ?: ""
-        set(v) { sp.edit().putString("widgetIds", v).apply() }
-        
     var gridSize: Int
         get() = sp.getInt("gridSize", 4)
         set(v) { sp.edit().putInt("gridSize", v).apply() }
