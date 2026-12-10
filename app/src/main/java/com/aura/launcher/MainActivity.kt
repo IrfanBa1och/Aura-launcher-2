@@ -2,13 +2,16 @@ package com.aura.launcher
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
-import android.os.Build
 import android.os.Bundle
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.View
 import android.view.WindowManager
+import android.widget.EditText
 
 class MainActivity : Activity() {
     private lateinit var view: AuraView
@@ -25,6 +28,17 @@ class MainActivity : Activity() {
         prefs = Prefs(this)
         view = AuraView(this, prefs)
         view.onLaunch = ::launch
+        
+        // Handle long-press for Settings
+        view.onSettingsRequest = {
+            startActivity(Intent(this, SettingsActivity::class.java))
+        }
+        
+        // Handle tapping the search bar in the drawer
+        view.onSearchRequest = {
+            showSearchDialog()
+        }
+        
         setContentView(view)
 
         // Load apps
@@ -33,18 +47,37 @@ class MainActivity : Activity() {
             runOnUiThread { view.setApps(apps) }
         }.apply { priority = Thread.MIN_PRIORITY }.start()
 
-        // Request Location Permission
+        // Permissions
         if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION), 101)
         }
 
-        // Start Weather Updates
         weatherSystem = WeatherSystem(this) { code, wind, temp ->
-            runOnUiThread {
-                view.updateWeather(code, wind, temp)
-            }
+            runOnUiThread { view.updateWeather(code, wind, temp) }
         }
         weatherSystem.start()
+    }
+
+    private fun showSearchDialog() {
+        val input = EditText(this)
+        input.setText(view.getSearchQuery())
+        
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Search Apps")
+            .setView(input)
+            .setPositiveButton("Done", null)
+            .setNegativeButton("Clear", { _, _ -> view.setSearchQuery("") })
+            .create()
+            
+        // Live update the canvas as you type
+        input.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(s: Editable?) { view.setSearchQuery(s.toString()) }
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+        })
+        
+        dialog.setOnDismissListener { view.setSearchQuery("") } // Optional: clear on close
+        dialog.show()
     }
 
     private fun launch(pkg: String) {
