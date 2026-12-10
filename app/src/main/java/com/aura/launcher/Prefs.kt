@@ -17,8 +17,15 @@ class Prefs(ctx: Context) {
         get() = sp.getBoolean("weather", true)
         set(v) { sp.edit().putBoolean("weather", v).apply() }
         
-    // Stores comma-separated package names for the home screen grid
     var homeApps: String
         get() = sp.getString("homeApps", "") ?: ""
         set(v) { sp.edit().putString("homeApps", v).apply() }
+        
+    var gridSize: Int
+        get() = sp.getInt("gridSize", 4)
+        set(v) { sp.edit().putInt("gridSize", v).apply() }
+        
+    var dockSize: Int
+        get() = sp.getInt("dockSize", 4)
+        set(v) { sp.edit().putInt("dockSize", v).apply() }
 }
