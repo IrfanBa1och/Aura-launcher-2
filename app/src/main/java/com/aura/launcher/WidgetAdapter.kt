@@ -2,7 +2,6 @@ package com.aura.launcher
 
 import android.appwidget.AppWidgetProviderInfo
 import android.content.Context
-import android.graphics.drawable.Drawable
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -21,14 +20,8 @@ class WidgetAdapter(private val context: Context, private val widgets: List<AppW
         val img = view.findViewById<ImageView>(R.id.widgetPreview)
         val txt = view.findViewById<TextView>(R.id.widgetName)
         
-        // This explicitly extracts the Drawable. If it's null, it falls back to the system gallery icon.
-        val preview: Drawable? = widget.previewImage
-        if (preview != null) {
-            img.setImageDrawable(preview)
-        } else {
-            // Fallback using an Int resource ID
-            img.setImageResource(android.R.drawable.ic_menu_gallery)
-        }
+        // Bypass the flaky previewImage API. Just use a clean generic icon.
+        img.setImageResource(android.R.drawable.ic_menu_gallery)
         
         txt.text = widget.label ?: "Widget"
         return view
