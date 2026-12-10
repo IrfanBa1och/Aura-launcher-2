@@ -21,6 +21,10 @@ class Prefs(ctx: Context) {
         get() = sp.getString("homeApps", "") ?: ""
         set(v) { sp.edit().putString("homeApps", v).apply() }
         
+    var dockApps: String
+        get() = sp.getString("dockApps", "") ?: ""
+        set(v) { sp.edit().putString("dockApps", v).apply() }
+        
     var gridSize: Int
         get() = sp.getInt("gridSize", 4)
         set(v) { sp.edit().putInt("gridSize", v).apply() }
