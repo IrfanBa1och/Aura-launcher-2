@@ -22,6 +22,39 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:text="Home Grid Size"
+            android:textColor="#9AA9BD"
+            android:textSize="14sp"
+            android:layout_marginBottom="8dp"/>
+        <RadioGroup
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginBottom="24dp">
+            <RadioButton android:id="@+id/rbGrid4" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="4 Cols" android:textColor="#EDF2FA"/>
+            <RadioButton android:id="@+id/rbGrid5" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="5 Cols" android:textColor="#EDF2FA"/>
+            <RadioButton android:id="@+id/rbGrid6" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="6 Cols" android:textColor="#EDF2FA"/>
+        </RadioGroup>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Dock Size"
+            android:textColor="#9AA9BD"
+            android:textSize="14sp"
+            android:layout_marginBottom="8dp"/>
+        <RadioGroup
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginBottom="32dp">
+            <RadioButton android:id="@+id/rbDock4" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="4 Apps" android:textColor="#EDF2FA"/>
+            <RadioButton android:id="@+id/rbDock5" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="5 Apps" android:textColor="#EDF2FA"/>
+        </RadioGroup>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
             android:text="Night Style"
             android:textColor="#9AA9BD"
             android:textSize="14sp"
@@ -30,24 +63,9 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginBottom="32dp">
-            <RadioButton
-                android:id="@+id/rbAurora"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="Aurora (Colour ribbons)"
-                android:textColor="#EDF2FA"/>
-            <RadioButton
-                android:id="@+id/rbMist"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="Mist (Fog banks)"
-                android:textColor="#EDF2FA"/>
-            <RadioButton
-                android:id="@+id/rbLake"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="Lake (Reflections)"
-                android:textColor="#EDF2FA"/>
+            <RadioButton android:id="@+id/rbAurora" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Aurora (Colour ribbons)" android:textColor="#EDF2FA"/>
+            <RadioButton android:id="@+id/rbMist" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Mist (Fog banks)" android:textColor="#EDF2FA"/>
+            <RadioButton android:id="@+id/rbLake" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Lake (Reflections)" android:textColor="#EDF2FA"/>
         </RadioGroup>
 
         <TextView
